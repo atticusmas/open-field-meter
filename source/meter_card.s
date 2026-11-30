@@ -22,11 +22,11 @@ op1f_card_meter_level:
 .global op1f_card_meter
 .type op1f_card_meter, STT_OBJECT
 op1f_card_meter:
-    .long 0x44524143, 64, 7, 4
+    .long 0x44524143, 64, 7, 5
     .ascii "meter"
     .fill 11, 1, 0
     .long meter_frame
-    .long 0
+    .long op1f_art_meter
     .long 0
     .long meter_input
     .long 0
@@ -48,9 +48,12 @@ op1f_card_meter_ask_0:
     .long 0
     .long 0
     .long meter_changed
-    .long 1
+    .long 2
+    .ascii "meter_sig"
+    .fill 23, 1, 0
+    .long 4
     .ascii "meter"
     .fill 27, 1, 0
     .long 4
-    .fill 252, 1, 0
+    .fill 216, 1, 0
 .size op1f_card_meter_ask_0, .-op1f_card_meter_ask_0

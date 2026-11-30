@@ -1,26 +1,33 @@
 {
-  "about": "meter: a meter other than 4/4 for the unit (1/4 to 16/4, 1/8 to 16/8), chosen on a page of its own (shift and help, in any mode) and kept with the tape under the key meter. The metronome accents the first beat of each bar; an x/8 meter clicks on eighth notes (or on quarter notes, the owner's choice). The tape follows the meter: its bar lines, its grid lines, its snap unit (and with it the keys that jump along the tape) and the bar that winding by hand stops at. Version 4: the count-in is one bar of the meter's clicks. Eight places of OS 1.7.3+0: a jump with a trampoline at the metronome's beat function; four calls of on-chip routines, each with a room, where the pack hands the firmware its own count or dividend; a jump with a trampoline at the count-in's step function; the load of the count-in record's address in the metronome's tick; and a jump with a trampoline at the load of the number the count-in's popup prints (profile.json). At 4/4 each runs as it came. OS 1.7.3+0 under open-field 0.12 or later only.",
+  "about": "meter: a time signature kept with each tape, the 32 of hooligan333's meter 4 (1/4 to 16/4, 1/8 to 16/8). The tape's grid, its bar steps and snaps, the search for the next bar line, the metronome's accent and the count-in follow it: an x/8 meter clicks on eighth notes (the tan knob on the page sets quarter notes), so its accent falls on every bar; the count-in is a bar of the meter, its popup counting the clicks; the metronome's second sound gets an accent, beat one a fifth higher at the same level, in every meter, 4/4 too; otherwise in 4/4 the unit is as it was. Ten places of the firmware (profile.json; two of them hooks with a trampoline, from meter 4), a page of its own under shift and the metronome key (the grey knob's press: 4/4), its beats lit as the tape plays, the value kept with the tape in meter 4's member and in atticusmas's earlier one (meter_sig) (level 7); the page's metronome is the BPM page's own: the orange knob sets its level and its press switches its sound, and its level line, arms and click dot move as the BPM page's. Needs the base.",
   "name": "meter",
-  "version": 4,
+  "version": 5,
   "interface": 1,
-  "build": "meter",
+  "build": "build_meter",
   "sources": [
+    "examples/meter/meter.s",
+    "examples/meter/meter_hooks.s",
     "examples/meter/meter.cpp",
-    "examples/meter/meter_hook.s",
-    "examples/meter/meter_tape.s",
-    "examples/meter/meter_countin.s",
+    "examples/meter/meter_table.s",
     "examples/meter/meter_card.s",
-    "examples/meter/meter_table.s"
+    "examples/meter/meter_pictures.s"
   ],
   "works_with": [],
   "serves": [],
-  "exports": [],
-  "pictures": [],
+  "exports": [
+    "op1f_meter_signature"
+  ],
+  "pictures": [
+    {
+      "name": "meter-page.svg",
+      "file": "examples/meter/meter-page.svg.make"
+    }
+  ],
   "card": {
     "level": 7,
     "frame": "meter_frame",
     "pick": null,
-    "pictures": false,
+    "pictures": true,
     "input": "meter_input",
     "folders": [],
     "asks": [
@@ -29,6 +36,12 @@
         "name": "meter",
         "changed": "meter_changed",
         "keys": [
+          {
+            "name": "meter_sig",
+            "files": [
+              "tape"
+            ]
+          },
           {
             "name": "meter",
             "files": [

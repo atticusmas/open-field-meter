@@ -1,710 +1,837 @@
-// meter: the unit's own metronome accents every P beats instead of every 4 (open-field 0.12, base.pack 30, OS 1.7.3+0
-// only). Step 1 of analysis/time-signature/FINDINGS.md: one place of the firmware, the metronome's beat function at
-// 0x8f00ef54, reached through the pack's table (profile.json) and the hook in meter_hook.s. The count-in is not
-// touched: it stays four beats. Compiled for the PC as it is, with OP1F_HOST (host/check.cpp).
+// meter: a time signature for each tape on the OP-1 Field (OS 1.7.3), a pack of level 7 with a table of changes.
 //
-// The firmware's side, as the study gives it: the beat function returns the beat number b in R0, or -1 when there is
-// no beat to handle; its one caller accents when (b & 3) == 1 and reads b for nothing else. The hook runs the
-// firmware's function once, unchanged, and hands its b to meter_map below, whose answer goes back to the caller:
-// b itself when b < 0, else 1 on the first beat of a bar of P beats and 2 on any other, so that the caller's own test
-// gives the accent. At 4/4 (P = 4) the caller decides exactly as with the stock function for every b.
+// What the owner meets: shift and the metronome key open meter's page, in any mode. The blue knob steps through the 32
+// meters of hooligan333's meter 4 (v13): 1/4 to 16/4, then 1/8 to 16/8; in an x/8 meter the tan knob sets the click:
+// to the right on eighth notes (as it starts), to the left on quarter notes (v10); a press of the grey knob is 4/4
+// again (v13, meter 4's third knob). Shift and the metronome key again, or the metronome key alone, close it. The meter
+// and the click are kept with the tape, twice (v13): as meter 4 keeps it (the member `meter`) and as v12 did (the member
+// `meter_sig`), so a tape of either reads here and each reads what this writes; a new tape is 4/4. The page is a picture of the
+// pack's (meter-page.svg, made by scripts/meter_face.py): the time signature large, the click in the ochre box (where
+// the BPM page shows what its tan knob sets), and the bar's beats as dots, which light on the metronome's own clicks
+// while the tape plays. Its metronome is the BPM page's (v8): the orange knob sets the metronome's level and its press
+// switches the metronome's sound, through the BPM page's own controller; the level line of the right edge, the two
+// metronomes' arms and the click dot are drawn by the BPM page's own steps, on the BPM page's own state, so the two
+// pages show the same at every moment. A mode key leaves the page for its mode's screen, as from the BPM page (v9).
+// What the meter changes:
+//   - the tape screen's grid: the bar lines fall on this meter's bars, and the ticks between them on its beats;
+//   - the grid's step (previous and next bar, and the snap of a lift and a drop) is this meter's bar, divided by the
+//     grid's level;
+//   - the search for the next clip edge or bar line;
+//   - the metronome accents the first click of this meter's bar while the tape runs. An x/8 meter clicks on eighth
+//     notes (v10), so its accent falls on every bar, 7/8 too; on quarter notes an odd number of eighths, whose bar does
+//     not end on a quarter note, is accented every other bar;
+//   - the count-in is one bar of this meter (v10: in an odd x/8 meter too, as eighth notes), its accent on its last
+//     click as the firmware has it, and the count-in's popup counts its clicks, 1 to the number in the bar (v10);
+//   - the metronome's second sound accents too (v7): the firmware gives it the accent and never reads it, so its every
+//     click sounded alike. Its beat one now sounds a fifth higher, at the same level; the other beats are stock. In
+//     every meter, 4/4 too. The first sound keeps the firmware's accent, beat one louder.
+// In 4/4 every other place answers exactly what the firmware does: a unit with the pack and every tape in 4/4 is the
+// unit without it, but for that accent.
 //
-// Threads. meter_map runs on the audio thread, once per audio block while the metronome runs: it reads the meter
-// word once, writes five single words for the page and the log, calls nothing, logs nothing. The input function runs
-// on the key thread (help, the knobs' turns and clicks): it writes counts only, and shows or closes the page. The
-// frame function and `changed` run on the display thread: the frame function alone sets the meter word (one store),
-// reads and writes the tape's value, paints, and writes the log's lines.
-//
-// The meter word: bits 0-7 the top number M (1 to 16), bits 8-15 the bottom (4 or 8), bits 16-23 the period P in
-// clicks, bit 24 set when the click is on eighth notes (x/8 only). P is worked out here when the meter is set.
-// Click on quarter notes: M for x/4; M / 2 for x/8 with M even (6/8 accents every three clicks); M for x/8 with M
-// odd (7/8 on a quarter-note click can only be accented every two bars of 7/8). Click on eighth notes: M.
-//
-// Nothing is divided, nothing of a runtime is called, no float, no 64-bit number, no struct copy.
-//
-// Version 3 adds the tape (meter-3/NOTES.md; the firmware read 2026-11-24). Four places, each an eight-byte call of
-// an on-chip routine taken with the form `call` and a room (meter_tape.s), each asking one small function below:
-//   A 0x8fc83362  the tape grid's function: how many lines make a bar (the firmware's: the grid setting N)
-//   B 0x8fc8338e  the same function: the dividend of the line spacing (the firmware's: 240.0, over bpm x N)
-//   C 0x8fc9f19a  the snap unit's function: its dividend (the firmware's: 10584000.0); the unit is one grid line, and
-//                 the keys that jump along the tape, the start of a recording and a drop all go by it
-//   D 0x8c0c2ca2  winding the tape by hand: the dividend of the bar it stops at (the firmware's: 240.0, over bpm)
-// Each function answers 0 for "the firmware's own" (then the stub changes nothing and the firmware's call runs as it
-// came) or the number to use, from the constant table meter_tables.h. At 4/4 and 8/8 every answer is 0.
-// Version 2 (the observation of places A, B and C) is gone: what it was to find out was read in the firmware.
-//
-// Version 4 adds two things (meter-4/NOTES.md):
-//   - a click on eighth notes for the x/8 meters, with the accent on the first eighth of each bar. The hook and the
-//     firmware's side are step 1's; meter_map alone works out the eighth notes, from the firmware's own phase of the
-//     beat. The red knob on the page sets it back to quarter notes.
-//   - the count-in in the meter: one bar of clicks (of the meter's clicks) in place of four. Three places: a hook at
-//     the count-in's step function 0x8f01fd00 (a jump with a trampoline, the firmware's function run once through
-//     it, then meter_countin); the address of the count-in's record that the metronome loads at 0x8f00f180 (form
-//     `load`: it reads this pack's own record instead, which meter_countin keeps); and the load of the number the
-//     count-in's popup prints, at 0x8fc5fc64 (a jump with a trampoline; meter_popup sets the number first).
-
+// How: ten places of the firmware (profile.json says what stands at each; the author's notes say why the
+// registers our routines change are free). Five are calls of meter.s's small routines, three are loads of the address
+// of a table or record of ours, two are hooks with a trampoline at a function's first instruction (meter_hooks.s, and
+// op1f_meter_beat and op1f_meter_countin below, ported from hooligan333's meter 4, MIT). The routines and the tables
+// read the words below, which only the frame function writes, one word at a time, from the rows meter_data.h holds for
+// each meter (worked out by scripts/gen_meter.py, since the pack does no floating point). A word read between two
+// writes of a change gives one odd tick or click at most.
 #include "build_r6e_card.h"
-#include "build_q_quiet.h"
+#include "meter_data.h"
 
 typedef unsigned int u32;
 typedef unsigned char u8;
 
 extern "C" const Op1fCard op1f_card_meter OP1F_NAMED("op1f_card_meter");
-#define CARD (&op1f_card_meter)
 
-enum { KEY_HELP = 0, KNOBS = 4, KNOB_TOP = 0, KNOB_BOTTOM = 1, KNOB_CLICK = 3, CLICK0 = 54, PRESS0 = 61, CLICK_RESET = CLICK0 + 2 };
-enum { FRAME_LEVEL_4 = 40, INPUT_LEVEL_2 = 36, TEMPO_SCREEN = 42 };
-enum { TOP_MOST = 16, VERSION = 1, TEXT_ROOM = 96, PERIOD_FRAMES = 512, SAID_MOST = 24, CHANGES_SAID_MOST = 64, REST_MS = 600, RUNNING_MS = 400 };
-
-static const char LOG_FILE[] = "op1f/meter.cpp";
-static const char KEPT[] = "meter";
-static const unsigned BLUE = OP1F_COLOUR(0x3c, 0x60, 0x87);         // the knobs' colours
-static const unsigned OCHRE = OP1F_COLOUR(0x8a, 0x65, 0x3c);
-static const unsigned GREY = OP1F_COLOUR(0xa2, 0xa4, 0xa6);
-static const unsigned LIGHT_GREY = OP1F_COLOUR(0xcd, 0xd0, 0xc2);
-static const unsigned DARK_GREY = OP1F_COLOUR(0x37, 0x3d, 0x42);
-static const unsigned MID_GREY = OP1F_COLOUR(0x6a, 0x6e, 0x72);
-static const unsigned LIGHT_BLUE = OP1F_COLOUR(0x7f, 0xb1, 0xe3);
-
-// ---- the meter word
-static inline u32 meter_period(u32 top, u32 bottom) { return (bottom == 8u && (top & 1u) == 0u) ? top >> 1 : top; }
-enum { EIGHTHS = 1u << 24 };
-static inline u32 meter_make(u32 top, u32 bottom, u32 eighths) {
-    if (bottom == 8u && eighths) return top | bottom << 8 | top << 16 | (u32)EIGHTHS;
-    return top | bottom << 8 | meter_period(top, bottom) << 16;
-}
-static inline u32 meter_eighths(u32 w) { return (w >> 24) & 1u; }
-static inline u32 meter_top(u32 w) { return w & 0xffu; }
-static inline u32 meter_bottom(u32 w) { return (w >> 8) & 0xffu; }
-static inline u32 meter_p(u32 w) { return (w >> 16) & 0xffu; }
-
-// (b - 1) mod p as mathematics has it, for 0 <= b and 1 <= p <= 16, without a divide: b = 0 gives p - 1.
-// x = hi * 65536 + lo is first folded to hi * (65536 mod p) + lo, under 2^20, then 2^20 * p, 2^19 * p, ..., p are
-// taken off where they fit: 21 compare-and-subtract steps with one comparand halved at each, no loop. The empty asm
-// after each halving only hides d's value from the compiler, which would otherwise work out all 21 comparands at
-// once and spill them into the address registers (I, B, M); it emits no instruction.
-static inline u32 meter_place(int b, u32 p) {
-    static const u8 R16[17] = { 0, 0, 0, 1, 0, 1, 4, 2, 0, 7, 6, 9, 4, 3, 2, 1, 0 };   // 65536 mod p
-    if (b == 0) return p - 1u;
-    u32 x = (u32)b - 1u;
-    u32 y = (x >> 16) * (u32)R16[p] + (x & 0xffffu);
-    u32 d = p << 20;
-#define MT_STEP() if (y >= d) y -= d; d >>= 1; __asm__("" : "+r"(d))
-    MT_STEP(); MT_STEP(); MT_STEP(); MT_STEP(); MT_STEP(); MT_STEP(); MT_STEP();
-    MT_STEP(); MT_STEP(); MT_STEP(); MT_STEP(); MT_STEP(); MT_STEP(); MT_STEP();
-    MT_STEP(); MT_STEP(); MT_STEP(); MT_STEP(); MT_STEP(); MT_STEP(); MT_STEP();
-#undef MT_STEP
-    return y;
+// Where the firmware keeps what our routines read or write (OS 1.7.3), each in a word of the pack's own so that the
+// simulator's tests can point it at a word of their own (volatile: the compiler reads the word, it does not fold the
+// address in): the metronome's accent flag (one byte, for op1f_meter_click_pitch), the metronome's phase
+// (op1f_meter_accent puts it back after an eighth note), the beats left as the count-in's popup last saw them
+// (op1f_meter_popup_number), and for the beat hook the tape's position (frames << 6), a beat's length (frames << 14)
+// and the count of audio blocks (16 bits).
+extern "C" {
+volatile u32 op1f_meter_accent_at OP1F_NAMED("op1f_meter_accent_at") = 0x848c71fdu;
+volatile u32 op1f_meter_phase_at OP1F_NAMED("op1f_meter_phase_at") = 0x84be197cu;
+volatile u32 op1f_meter_popup_at OP1F_NAMED("op1f_meter_popup_at") = 0x848d712cu;
+volatile u32 op1f_meter_fw_at[3] OP1F_NAMED("op1f_meter_fw_at") = { 0x11905a18u, 0x84be1978u, 0x84ad0708u };
 }
 
-// ---- shared: single words
-static volatile u32 meter_word = 4u | 4u << 8 | 4u << 16;          // the frame function's alone to write: 4/4
-static volatile u32 map_calls, map_beats, map_accents, map_pos;     // meter_map's alone to write
-static volatile int map_last = -1;
-static volatile u32 keys, resets, ignored;                          // input's alone
-static volatile int turned[2];                                      // input's alone: totals of the blue and second knobs
-static volatile int turned_click;                                   // input's alone: the red knob's total
-static volatile u32 told;                                           // changed's: one bit for each `how`
+// The words the routines and the firmware read. Initialised data, so they are 4/4 from the first instruction on, before
+// any frame. The two tables are reached through the loads the loader writes at G2 and S2, so they lie in the pack's
+// body (not its zeroed data), where a load entry's target must be.
+// The count-in's record as the metronome reads it (place C3 points its load here): +0 running, +0xc the beats left,
+// whose lowest two bits 0 make the accent, +0x10 a click in this block. A copy of the firmware's record, or ours.
+struct MeterCountIn { u8 running, done, pad0, pad1; u32 position; int frames; int beats; u8 changed, pad2, pad3, pad4; };
+enum : u32 { POPUP_FIRMWARE = 0x7fffffffu };               // op1f_meter_popup: the firmware's own number
+extern "C" {
+// +16 eighth-note clicks, +20 the count-in in eighth notes, +24 and +28 the beat hook's eighth note for the accent
+// routine (meter.s says each word's use).
+volatile u32 op1f_meter_words[8] OP1F_NAMED("op1f_meter_words") = {0x43700000u, 4u, 4u, 0u, 0u, 0u, 0u, 0u};
+volatile MeterCountIn op1f_meter_countin_record OP1F_NAMED("op1f_meter_countin_record") = { 0, 0, 0, 0, 0u, 0, -1, 0, 0, 0, 0 };
+volatile u32 op1f_meter_popup OP1F_NAMED("op1f_meter_popup") = POPUP_FIRMWARE;
+volatile u32 op1f_meter_grid[4] OP1F_NAMED("op1f_meter_grid") = {0x3f800000u, 0x40000000u, 0x40800000u, 0x41000000u};
+volatile u32 op1f_meter_step[4] OP1F_NAMED("op1f_meter_step") = {0x3f800000u, 0x40000000u, 0x40800000u, 0x41000000u};
+// Offered to any pack: the meter now, its numerator times 256 plus its denominator (4/4: 1028).
+volatile u32 op1f_meter_signature OP1F_NAMED("op1f_meter_signature") = (4u << 8) | 4u;
+}
 
-// ---- the firmware's words the click and the count-in read (OS 1.7.3+0; the pack's table holds checksums of this
-// firmware, so under any other the loader leaves the pack out and none of these is ever read)
-#ifdef OP1F_HOST
-extern u32 fw_tape_pos, fw_beat_fixed;
-extern unsigned short fw_block_count;
-extern u8 fw_countin[20];
-extern int fw_popup_beats;
-#define FW_TAPE_POS (fw_tape_pos)
-#define FW_BEAT_FIXED (fw_beat_fixed)
-#define FW_BLOCK_COUNT (fw_block_count)
-#define FW_COUNTIN (fw_countin)
-#define FW_POPUP_BEATS (fw_popup_beats)
-#else
-#define FW_TAPE_POS (*(const volatile u32*)0x11905a18u)         // the tape's position, frames << 6 (the beat function reads it)
-#define FW_BEAT_FIXED (*(const volatile u32*)0x84be1978u)       // a beat (a quarter note) in frames << 14
-#define FW_BLOCK_COUNT (*(const volatile unsigned short*)0x84ad0708u)   // the audio blocks, counted by the firmware
-#define FW_COUNTIN ((volatile u8*)0x84c680d4u)                  // the count-in's record (COUNTIN_ below)
-#define FW_POPUP_BEATS (*(volatile int*)0x848d712cu)            // the beats left, as the count-in's popup last saw them
-#endif
+enum { FRAME_LEVEL_4 = 40, INPUT_LEVEL_2 = 36, KEY_METRONOME = 1, KEY_SYNTH = 2, KEY_MIXER = 5, KEY_T1 = 6, KEY_T4 = 9, KNOBS = 4, PRESS0 = 61, CLICK0 = 54,
+       TAN = 1, GREY = 2, ORANGE = 3 };
 
-// The eighth-note click's own words, meter_map's alone (the audio thread).
-static volatile u32 eighth_block, eighth_seen, eighth_half, eighth_at, eighth_due;
+// ---------------------------------------------------------------- the BPM page's own steps (OS 1.7.3)
 
-// Called by the hook (meter_hook.s) on the audio thread with the beat function's answer; its answer goes to the
-// caller. Reads the meter word once; nothing else of the frame function's.
-//
-// Click on quarter notes (step 1): b itself when b < 0, else 1 on the first beat of a bar and 2 on any other.
-//
-// Click on eighth notes. The firmware's function answers b when the tape's position has come into another quarter
-// note than at the call before: b is the quarter's number from the tape's start, 1 the first, so the quarter began
-// at (b - 1) beats. That is a click, at the place (2 (b - 1)) mod M of the bar of M eighths. The eighth note between
-// two quarters is due half a beat behind the quarter's own beginning: eighth_due, in frames, worked out at the
-// quarter's click from b and the firmware's beat length (two 16-bit halves, nothing divided, no number over 32
-// bits). When the tape's position has reached it, this function answers a click once, at the next place of the bar.
-// So both clicks stand on the tape's own positions, as the firmware's quarter notes do.
-// When the calls did not follow one another block by block (the tape stood still, or a count-in ran), the quarter
-// the tape is in is not known until the firmware tells the next: no eighth is clicked before that.
-extern "C" int meter_map(int b) OP1F_NAMED("meter_map");
-extern "C" int meter_map(int b) {
-    map_calls = map_calls + 1u;
-    u32 w = meter_word;
-    if (meter_eighths(w)) {
-        u32 m = meter_top(w);
-        if (m < 1u || m > (u32)TOP_MOST) m = 4u;
-        u32 block = FW_BLOCK_COUNT;
-        u32 gap = ((block - eighth_block) & 0xffffu) != 1u || !eighth_seen;   // (the first call ever follows no other)
-        eighth_block = block;
-        eighth_seen = 1;
-        u32 pos = FW_TAPE_POS >> 6;                                 // frames
-        if (b >= 0) {                                               // a quarter note begins
-            u32 at = meter_place(b, m) << 1;                        // (2 (b - 1)) mod m: under 2 m
-            if (at >= m) at -= m;
-            u32 beat = FW_BEAT_FIXED;                               // frames << 14
-            u32 n = b > 0 ? (u32)b - 1u : 0u;                       // quarters before this one (under 2^16)
-            u32 began = ((n * (beat >> 16)) << 2) + ((n * (beat & 0xffffu)) >> 14);   // n beats in frames
-            u32 due = began + (beat >> 15);
-            eighth_due = due;
-            eighth_half = pos >= due;                               // (come into the quarter's second half: its eighth is past)
-            eighth_at = at;
-            map_pos = at;
-            map_last = b;
-            map_beats = map_beats + 1u;
-            if (at != 0u) return 2;
-            map_accents = map_accents + 1u;
-            return 1;
-        }
-        if (gap) { eighth_half = 1; return b; }                     // not the block after the last call
-        if (eighth_half || pos < eighth_due) return b;
-        eighth_half = 1;                                            // the eighth note between two quarters
-        u32 at = eighth_at + 1u;
-        if (at >= m) at = 0;
-        eighth_at = at;
-        map_pos = at;
-        map_beats = map_beats + 1u;
-        if (at != 0u) return 2;
-        map_accents = map_accents + 1u;
-        return 1;
+// What the BPM page (the firmware's tempo screen) does with its metronome, which meter's page does through the same
+// functions, on the same data (the author's notes on "The BPM page's metronome" say how each was
+// found). The page's parts are copies of the BPM page's own, unmoved, so the places the arms turn about are the ones
+// the BPM page works out from them (in 1024ths of a pixel).
+struct MtMatrix { int m[9]; };                             // a part's matrix, as op1f_move takes it
+static struct {
+    u32 (*phase)();                                        // where the metronome is in its beat, 0 to 1 (a float)
+    u32 (*fadd)(u32, u32);                                 // the boot ROM's float steps, as the BPM page calls them
+    u32 (*fsub)(u32, u32);
+    u32 (*fmul)(u32, u32);
+    u32 (*fdiv)(u32, u32);
+    u32 (*fsin)(u32);
+    int (*fint)(u32);                                      // to a whole number, towards 0
+    void (*slew_set)(void*, int);                          // the arm's angle: its target
+    void (*slew_step)(void*, int);                         // towards the target, at most rate x ms / 1024
+    int (*slew_now)(void*);
+    void (*slew_init)(void*, int);                         // no target yet, both rates
+    int (*guard_take)(void*);                              // the guard of a static made at its first use
+    void (*guard_done)(void*);
+    MtMatrix (*turn)(int x, int y, int angle);             // the matrix that turns about (x, y) by angle (1024ths)
+    void* (*controller)();                                 // the BPM page's controller
+    void (*knob)(void* controller, int knob, int turn);    // its knobs: 3 the orange one, the metronome's level
+    int (*key)(void* controller, const u32* record);       // its keys: 57 the orange knob's press, the sound
+    volatile u8* flag;                                     // the BPM page's arm: which way it swings
+    volatile u32* last;                                    // where in its beat it was drawn last (a float)
+    void* slew;                                            // its angle, a slewed value of the firmware's
+    volatile u8* guard;                                    // the guard of that value
+    volatile u32* tape;                                    // the tape's mode word (1 recording, 2 playing)
+    volatile u32* sound;                                   // the metronome's sound, 0 or 1
+    volatile short* level;                                 // the metronome's level, 0 to 32768
+} fw = {
+    (u32 (*)())0x8f00f304u,
+    (u32 (*)(u32, u32))0x040218e2u, (u32 (*)(u32, u32))0x040218e0u, (u32 (*)(u32, u32))0x04021ac0u,
+    (u32 (*)(u32, u32))0x040219e4u, (u32 (*)(u32))0x0401cfb8u, (int (*)(u32))0x04020fd8u,
+    (void (*)(void*, int))0x8fc29068u, (void (*)(void*, int))0x8fc290f6u, (int (*)(void*))0x8fc290bcu,
+    (void (*)(void*, int))0x8fc29086u, (int (*)(void*))0x8fcc6cfeu, (void (*)(void*))0x8fcc6cf6u,
+    (MtMatrix (*)(int, int, int))0x8fc2faccu,
+    (void* (*)())0x8c0c52a8u, (void (*)(void*, int, int))0x8c0c5444u, (int (*)(void*, const u32*))0x8c0c4ef4u,
+    (volatile u8*)0x84c977fcu, (volatile u32*)0x84c97800u, (void*)0x84c97804u, (volatile u8*)0x84c97750u,
+    (volatile u32*)0x11905a04u, (volatile u32*)0x848c7200u, (volatile short*)0x84be196eu,
+};
+
+enum : u32 {                                               // the BPM page's float constants, as it loads them
+    F_HALF = 0x3f000000u, F_ONE = 0x3f800000u, F_PI = 0x40490fd0u, F_TWO = 0x40000000u, F_HALF_PI = 0x3fc90fd0u,
+    F_ONE_HALF = 0x3fc00000u, F_THREE_QUARTERS = 0x3f400000u, F_1024 = 0x44800000u, F_NAN = 0x7f800001u,
+};
+enum {
+    ARM_RATE = 0x5000,                                     // the arm's slew, both ways (20 1024ths of a radian a ms)
+    PEND_X = 0x75cff, PEND_Y = 0x4600,                     // the small metronome's arm turns about its foot
+    PEND2_X = 0x39000, PEND2_Y = 0x1ea00,                  // the big one's
+    LEVEL_Y = 0x36600,                                     // the level line's foot, which stays as it is scaled
+    ORANGE_CLICK = 57,                                     // the firmware's key for the orange knob's press
+    TURNS = 8,                                             // orange turns held between two frames
+};
+static const char LOG_FILE[] = "../src/main/meter.cpp";
+static const char KEPT[] = "meter_sig";
+static const char KEPT_V4[] = "meter";                     // v13: hooligan333's meter 4's member, read first
+enum { KEPT_VERSION = 1, KEPT_ROOM = 64, LOG_LINES = 24 };
+
+// ---------------------------------------------------------------- the words, from a row
+
+static u32 applied = (u32)FOUR_FOUR, applied_quarters = 0;
+
+// An x/8 meter clicks on eighth notes unless `quarters` (the tan knob to the left, or a tape that keeps it): then its
+// clicks, accent and count-in are v9's, but for an odd number of eighths, whose count-in is a bar of eighth notes.
+static u32 on_eighths(u32 index, u32 quarters) { return METER_ROWS[index].den == 8u && !quarters; }
+
+static void apply(u32 index, u32 quarters) {
+    if (index >= (u32)METERS) index = (u32)FOUR_FOUR;
+    const MeterRow& row = METER_ROWS[index];
+    const u32 eighths = on_eighths(index, quarters);
+    for (u32 k = 0; k < 4u; ++k) {
+        op1f_meter_grid[k] = row.grid[k];
+        op1f_meter_step[k] = row.step[k];
     }
-    if (b < 0) return b;
-    u32 p = meter_p(w);
-    if (p < 1u || p > (u32)TOP_MOST) p = 4u;
-    u32 at = meter_place(b, p);
-    map_pos = at;
-    map_last = b;
-    map_beats = map_beats + 1u;
-    if (at != 0u) return 2;
-    map_accents = map_accents + 1u;
-    return 1;
+    op1f_meter_words[0] = row.bar_bits;
+    op1f_meter_words[4] = 0u;                              // quarter notes first, so the hook never answers eighths with
+    op1f_meter_words[1] = eighths ? row.eighths : row.accent;   // a quarter's modulus for more than a click
+    op1f_meter_words[2] = eighths ? row.eighths : row.countin;
+    op1f_meter_words[5] = eighths ? 1u : row.countin_halves;
+    op1f_meter_words[4] = eighths;
+    op1f_meter_signature = (row.num << 8) | row.den;
+    applied = index;
+    applied_quarters = quarters;
 }
 
-// ---- the count-in (version 4)
-//
-// The firmware's side. The count-in's record (20 bytes): +0 running, +1 done, +4 the tape's position at its end, +8
-// frames left, +0xc beats left, +0x10 "the beats left changed in this block". Its step function runs once a block:
-// while the count-in does not run it sets beats left to -1 and frames left to four beats; while it runs it takes the
-// block's frames off, sets beats left to frames left / a beat (3, 2, 1, 0) and the changed mark. The metronome, later
-// in the same block, clicks when the mark is set, with the accent when (beats left & 3) is 0: the last click. The
-// popup on the screen prints 4 - beats left: 1, 2, 3, 4.
-//
-// meter_countin runs behind the firmware's step function, every block, on the audio thread. For a count-in of
-// `clicks` clicks, each `unit` frames long (a beat, or half a beat when the click is on eighth notes):
-//   - while the count-in does not run, frames left is set to clicks x unit, so that the firmware counts that long;
-//   - while it runs, our own clicks left is frames left / unit, and this pack's own record, which the metronome reads
-//     in place of the firmware's (the place 0x8f00f180), gets: running, the changed mark for OUR clicks, and "beats
-//     left" 0 at the last click and 1 before it, so that the accent stays where the firmware has it: on the last.
-// At four quarter-note clicks (4/4 and every other meter of four clicks) the pack's record is a copy of the
-// firmware's and frames left is not written. The firmware's own record is otherwise only read.
-enum { COUNTIN_RUNNING = 0, COUNTIN_FRAMES = 8, COUNTIN_BEATS = 12, COUNTIN_CHANGED = 16, COUNTIN_BYTES = 20 };
-struct CountIn { u8 running, done, pad0, pad1; u32 position; int frames; int beats; u32 changed; };
-// In the initialised data (the table's `load` entry must name a place there): beats left -1, as the firmware has it
-// while no count-in runs.
-extern "C" volatile CountIn meter_countin_record OP1F_NAMED("meter_countin_record");
-volatile CountIn meter_countin_record = { 0, 0, 0, 0, 0, 0, -1, 0 };
-static volatile int countin_left = -1;                              // our clicks left; -1 while none runs
-static volatile u32 countin_clicks = 4, countin_ours;               // of the count-in running or last run; 1: ours
-static volatile u32 countin_calls, countin_runs, countin_said_clicks;
+static u32 find(u32 num, u32 den) {
+    for (u32 i = 0; i < (u32)METERS; ++i) if (METER_ROWS[i].num == num && METER_ROWS[i].den == den) return i;
+    return (u32)METERS;
+}
 
-static inline int fw_int(const volatile u8* p) { return *(const volatile int*)p; }
+// ---------------------------------------------------------------- the two hooks (v10), on the audio thread
+//
+// Ported from hooligan333's meter 4 (meter_map and meter_countin of its meter.cpp, MIT; this repository). Each
+// is called by its entry in meter_hooks.s behind the firmware's own function, once a block while it runs; each reads
+// the words above (written by the frame function) and the firmware's words named at the top, calls nothing, divides
+// nothing, and writes only the pack's own words, but the count-in's length while no count-in runs.
 
-extern "C" void meter_countin(void) OP1F_NAMED("meter_countin");
-extern "C" void meter_countin(void) {
-    countin_calls = countin_calls + 1u;
-    volatile u8* rec = FW_COUNTIN;
-    volatile CountIn* mine = &meter_countin_record;
-    u32 w = meter_word;
-    u32 clicks = meter_p(w);
-    if (clicks < 1u || clicks > (u32)TOP_MOST) clicks = 4u;
-    u32 beat = FW_BEAT_FIXED >> 14;                                 // a beat in frames, as the firmware takes it
-    u32 unit = meter_eighths(w) ? beat >> 1 : beat;
-    u32 running = rec[COUNTIN_RUNNING];
-    if ((clicks == 4u && !meter_eighths(w)) || unit < 64u || unit > 0x40000u) {
-        // the firmware's own count-in: our record is a copy of its
-        if (!running) countin_ours = 0;
-        if (!countin_ours) {
-            int beats = fw_int(rec + COUNTIN_BEATS);
-            mine->beats = beats;
-            mine->changed = rec[COUNTIN_CHANGED];
-            mine->running = (u8)running;
-            countin_left = beats;
-            countin_clicks = 4;
-            return;
-        }
-        // (a count-in of ours still runs: the meter was changed while it ran; it goes on to its end as it began)
-        clicks = countin_clicks;
+// The eighth notes' own words (the audio thread's alone): the last block seen, the quarter's eighth note due (frames
+// from the tape's start), whether it was clicked (or is past), and its number (eighth notes from the tape's start).
+static struct { u32 block, seen, due, done, num; } eighth;
+
+// The beat hook: b is the beat function's answer, the number of the quarter note the tape has just come into (1 the
+// first, from the tape's start), or -1 when none. Its answer goes to the caller, which clicks for any but -1 and takes
+// the accent at M1 (op1f_meter_accent: the number modulo the bar's clicks). On quarter notes: b itself. On eighth notes:
+// the quarter's eighth note (2b - 1), and half a beat later the eighth note between it and the next (2b). That one is
+// due at (b - 1) beats and a half from the tape's start, worked out from the firmware's beat length (frames << 14) in
+// two 16-bit halves, with no number over 32 bits; it is clicked in the first block whose tape position has reached it,
+// so both clicks stand on the tape's own positions, as the firmware's quarter notes do. When the calls did not follow
+// one another block by block (the tape stood, or a count-in ran), nothing is clicked until the firmware's next
+// quarter note. For the eighth note between two quarters the firmware's phase is kept in +28 and marked in +24: the
+// caller sets the phase to 0 at every click, and M1 puts it back, so the BPM page's arms swing once a quarter note.
+extern "C" int op1f_meter_beat(int b) OP1F_NAMED("op1f_meter_beat");
+extern "C" int op1f_meter_beat(int b) {
+    if (!op1f_meter_words[4]) return b;                    // quarter notes: the firmware's answer, as it came
+    const u32 block = *(const volatile unsigned short*)op1f_meter_fw_at[2];
+    const u32 gap = ((block - eighth.block) & 0xffffu) != 1u || !eighth.seen;
+    eighth.block = block;
+    eighth.seen = 1;
+    const u32 pos = *(const volatile u32*)op1f_meter_fw_at[0] >> 6;          // frames
+    if (b >= 1) {                                          // a quarter note begins: its eighth note
+        const u32 beat = *(const volatile u32*)op1f_meter_fw_at[1];          // frames << 14
+        const u32 n = (u32)b - 1u;                         // quarters before it (far under 2^16 on any tape)
+        const u32 began = ((n * (beat >> 16)) << 2) + ((n * (beat & 0xffffu)) >> 14);
+        eighth.due = began + (beat >> 15);
+        eighth.done = pos >= eighth.due;                   // come in past its middle: that eighth note is gone
+        eighth.num = (u32)b << 1;
+        return (int)(eighth.num - 1u);
     }
-    if (!running) {
-        *(volatile int*)(rec + COUNTIN_FRAMES) = (int)(clicks * unit);
-        countin_clicks = clicks;
-        countin_ours = 1;
-        countin_left = -1;
+    if (b != -1 || gap) { eighth.done = 1; return b; }     // (0 or below: the firmware's own, with nothing after it)
+    if (eighth.done || pos < eighth.due) return -1;
+    eighth.done = 1;                                       // the eighth note between two quarters
+    op1f_meter_words[7] = *(const volatile u32*)op1f_meter_phase_at;
+    op1f_meter_words[6] = 1u;
+    return (int)eighth.num;
+}
+
+// The count-in hook, behind the firmware's step function with its record (MeterCountIn's form). What the firmware does
+// (the author's notes on "The count-in"): while no count-in runs it sets the length (+8, frames) to four
+// beats, the beats left (+0xc) to -1 and the click mark (+0x10) to 0; while one runs it takes the block's frames off,
+// sets the beats left to the frames left / a beat (3, 2, 1, 0) and the mark when that changed; at 0 the take starts.
+// The metronome clicks on the mark, accented when the beats left are a multiple of four: the last click. The popup
+// prints 4 less the beats left: 1, 2, 3, 4.
+// Ours, for a count-in of `clicks` clicks each `unit` frames long (a beat, or half a beat for eighth notes):
+//   - while none runs, the length is set to clicks x unit, so that the firmware counts that long;
+//   - while one runs, our own clicks left are the frames left / unit, and the record the metronome reads gets: running,
+//     the mark for OUR clicks, and "beats left" 0 at the last click and 1 before it, so the accent stays where the
+//     firmware has it, on the last; the popup's number gets the clicks left + 4 - the clicks.
+// At four quarter-note clicks (4/4) the record the metronome reads is a copy of the firmware's and nothing is
+// written. A count-in that runs when the meter changes goes on as it began.
+static struct { int left; u32 clicks, halves, ours; } countin = { -1, 4u, 0u, 0u };
+
+extern "C" void op1f_meter_countin(volatile MeterCountIn* rec) OP1F_NAMED("op1f_meter_countin");
+extern "C" void op1f_meter_countin(volatile MeterCountIn* rec) {
+    volatile MeterCountIn* mine = &op1f_meter_countin_record;
+    const u32 running = rec->running;
+    u32 clicks = op1f_meter_words[2], halves = op1f_meter_words[5];
+    if (clicks < 1u || clicks > 16u) { clicks = 4u; halves = 0u; }
+    if (running) { clicks = countin.clicks; halves = countin.halves; }
+    const u32 beat = *(const volatile u32*)op1f_meter_fw_at[1] >> 14;         // a beat in frames, as the firmware takes it
+    const u32 unit = halves ? beat >> 1 : beat;
+    if ((clicks == 4u && !halves) || unit < 64u || unit > 0x40000u || (running && !countin.ours)) {
+        if (!running) { countin.ours = 0; countin.clicks = 4u; countin.halves = 0u; }   // the firmware's own: a copy
+        mine->beats = rec->beats;
+        mine->changed = rec->changed;
+        mine->running = (u8)running;
+        countin.left = rec->beats;
+        op1f_meter_popup = POPUP_FIRMWARE;
+        return;
+    }
+    if (!running) {                                        // the next count-in, ours
+        rec->frames = (int)(clicks * unit);
+        countin.clicks = clicks;
+        countin.halves = halves;
+        countin.ours = 1;
+        countin.left = -1;
         mine->changed = 0;
         mine->beats = -1;
         mine->running = 0;
+        op1f_meter_popup = POPUP_FIRMWARE;
         return;
     }
-    if (countin_left < 0) countin_runs = countin_runs + 1u;
-    int frames = fw_int(rec + COUNTIN_FRAMES);
-    u32 rest = frames > 0 ? (u32)frames : 0u;
-    // rest / unit, at most 31, without a divide: five compare-and-subtract steps
-    u32 left = 0, d = unit << 4;
-#define CI_STEP(bit) if (rest >= d) { rest -= d; left |= (bit); } d >>= 1; __asm__("" : "+r"(d))
-    CI_STEP(16u); CI_STEP(8u); CI_STEP(4u); CI_STEP(2u); CI_STEP(1u);
-#undef CI_STEP
-    u32 changed = (int)left != countin_left && frames > 0;          // as the firmware: no mark in the block it ends in
-    countin_left = (int)left;
-    if (changed) countin_said_clicks = countin_said_clicks + 1u;
+    const int frames = rec->frames;
+    // rest / unit, at most 31, without a division and without a loop: five compare-and-subtract steps, written out (a
+    // function the firmware calls on its audio thread sets up no hardware loop of its own). The empty asm keeps the
+    // compiler from working all five comparands out at once.
+    u32 rest = frames > 0 ? (u32)frames : 0u, left = 0, d = unit << 4;
+#define MT_STEP(bit) if (rest >= d) { rest -= d; left |= (bit); } d >>= 1; __asm__("" : "+r"(d))
+    MT_STEP(16u); MT_STEP(8u); MT_STEP(4u); MT_STEP(2u); MT_STEP(1u);
+#undef MT_STEP
+    const u32 changed = (int)left != countin.left && frames > 0;    // as the firmware: no click in the block it ends in
+    countin.left = (int)left;
     mine->beats = left == 0u ? 0 : 1;
-    mine->changed = changed;
+    mine->changed = (u8)changed;
     mine->running = 1;
+    op1f_meter_popup = left + 4u - countin.clicks;
 }
 
-// The count-in's popup: the firmware prints 4 - (the beats left as its popup last saw them). Called on the display
-// thread just before the firmware loads that number: while a count-in of ours runs, the number is set so that the
-// popup prints 1 at the first click and the number of clicks at the last.
-extern "C" void meter_popup(void) OP1F_NAMED("meter_popup");
-extern "C" void meter_popup(void) {
-    if (!countin_ours) return;
-    int left = countin_left;
-    if (left < 0) return;
-    FW_POPUP_BEATS = left + 4 - (int)countin_clicks;
+// ---------------------------------------------------------------- text, without a library
+
+static u32 put_text(char* out, u32 at, const char* text) {
+    while (*text) out[at++] = *text++;
+    return at;
 }
+
+static u32 put_number(char* out, u32 at, u32 n) {         // 0 to 99999, by subtraction (no division)
+    static const u32 TEN[] = { 10000u, 1000u, 100u, 10u, 1u };
+    if (n > 99999u) n = 99999u;
+    int started = 0;
+    for (u32 i = 0; i < 5u; ++i) {
+        char c = '0';
+        while (n >= TEN[i]) { n -= TEN[i]; ++c; }
+        if (c != '0' || started || i == 4u) { out[at++] = c; started = 1; }
+    }
+    return at;
+}
+
+static void meter_text(char* out, u32 index, u32 quarters) {   // "7/8 on eighth notes", "3/4"
+    const MeterRow& row = METER_ROWS[index < (u32)METERS ? index : (u32)FOUR_FOUR];
+    u32 at = put_number(out, 0, row.num);
+    out[at++] = '/';
+    at = put_number(out, at, row.den);
+    if (row.den == 8u) at = put_text(out, at, quarters ? " on quarter notes" : " on eighth notes");
+    out[at] = 0;
+}
+
+// ---------------------------------------------------------------- the value kept with the tape
+
+static volatile u32 told;                                  // written by meter_changed (display thread), taken by the frame
+static volatile u32 last_load;
+
+static struct {
+    u32 tape;                                              // a tape was told, and the base keeps the value with it
+    u32 held, held_index, held_quarters;                   // what the base holds for the tape, as last read or set
+    u32 load_waits;                                        // a load told and not taken yet (the base said not now)
+    u32 lines;
+    char text[KEPT_ROOM];
+} keeps;
+
+static u32 chosen = (u32)FOUR_FOUR;                       // the meter as the owner set it, or the tape held it
+static u32 quarters;                                       // 1: an x/8 meter clicks on quarter notes (the tan knob's left)
 
 extern "C" void meter_changed(unsigned where, unsigned which, unsigned how) OP1F_NAMED("meter_changed");
 extern "C" void meter_changed(unsigned where, unsigned which, unsigned how) {
     if (where != (unsigned)OP1F_KEEP_TAPE || which != 0 || how > 31u) return;
-    told = told | (1u << how);
+    told |= 1u << how;
+    if (how == (unsigned)OP1F_KEPT_LOADED || how == (unsigned)OP1F_KEPT_MADE) last_load = how;
 }
 
-// ---- the tape (version 3): places A, B, C and D
-//
-// The firmware's side (OS 1.7.3+0). The tape screen draws its grid only while the tempo's mode is not "free". Its
-// grid function reads the grid setting k (0..3, a word of the firmware's; shift + stop steps it), takes N = 1, 2, 4,
-// 8 from a table, and draws a line every 240 / (bpm x N) seconds from the tape's start, the first line and every
-// N-th after it as a bar line. The snap unit is 10584000 / (bpm x N) frames, one grid line. Winding by hand stops at
-// every 240 / bpm seconds. The four functions below are called by the stubs of meter_tape.s on the thread that runs
-// the firmware's code at the place (the display thread for A and B; the key, MIDI or display thread for C and D).
-// Each reads the row of the meter (one load of a pointer into a constant table) and the firmware's grid setting,
-// calls nothing, waits for nothing, divides nothing, has no loop, and writes only this pack's counts.
-#include "meter_tables.h"
-#ifdef OP1F_HOST
-extern u32 fw_grid_setting;                                         // host/check.cpp
-#define FW_GRID_SETTING (fw_grid_setting)
-#else
-#define FW_GRID_SETTING (*(const volatile u32*)0x848ce520u)         // the tape's grid setting, 0..3
-#endif
-enum { GRID_PLACES = 4, GRID_A = 0, GRID_B = 1, GRID_C = 2, GRID_D = 3, ROW_4_4 = 3 };
-
-static const MeterRow* volatile meter_row = &METER_ROWS[ROW_4_4];   // the frame function's alone to write
-static volatile u32 grid_d_latch;                                   // A's for B: this pass's dividend, 0 the firmware's
-static volatile u32 grid_calls[GRID_PLACES], grid_ours[GRID_PLACES], grid_last[GRID_PLACES];
-
-static inline const MeterRow* row_of(u32 top, u32 bottom) {
-    u32 i = (bottom == 8u ? 16u : 0u) + top - 1u;
-    return &METER_ROWS[i < (u32)METER_ROWS_N ? i : (u32)ROW_4_4];
+static const char* skip(const char* p) {
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    return p;
 }
 
-// A: lines to a bar. Also settles B's dividend for this pass of the grid function, so that a meter changed between
-// the two cannot give one pass the count of one meter and the spacing of another.
-extern "C" u32 meter_grid_h(void) OP1F_NAMED("meter_grid_h");
-extern "C" u32 meter_grid_h(void) {
-    grid_calls[GRID_A] = grid_calls[GRID_A] + 1u;
-    const MeterRow* row = meter_row;
-    u32 k = FW_GRID_SETTING;
-    if (row->stock || k > 3u) { grid_d_latch = 0; return 0; }
-    u32 h = row->h[k];
-    grid_d_latch = row->d[k];
-    grid_ours[GRID_A] = grid_ours[GRID_A] + 1u;
-    grid_last[GRID_A] = h;
-    return h;
-}
-// B: the line spacing's dividend, as A settled it.
-extern "C" u32 meter_grid_d(void) OP1F_NAMED("meter_grid_d");
-extern "C" u32 meter_grid_d(void) {
-    grid_calls[GRID_B] = grid_calls[GRID_B] + 1u;
-    u32 d = grid_d_latch;
-    if (!d) return 0;
-    grid_ours[GRID_B] = grid_ours[GRID_B] + 1u;
-    grid_last[GRID_B] = d;
-    return d;
-}
-// C: the snap unit's dividend: one line of the grid as A and B draw it.
-extern "C" u32 meter_snap_c(void) OP1F_NAMED("meter_snap_c");
-extern "C" u32 meter_snap_c(void) {
-    grid_calls[GRID_C] = grid_calls[GRID_C] + 1u;
-    const MeterRow* row = meter_row;
-    u32 k = FW_GRID_SETTING;
-    if (row->stock || k > 3u) return 0;
-    u32 c = row->c[k];
-    grid_ours[GRID_C] = grid_ours[GRID_C] + 1u;
-    grid_last[GRID_C] = c;
-    return c;
-}
-// D: the dividend of the bar that winding by hand stops at.
-extern "C" u32 meter_bar_d(void) OP1F_NAMED("meter_bar_d");
-extern "C" u32 meter_bar_d(void) {
-    grid_calls[GRID_D] = grid_calls[GRID_D] + 1u;
-    const MeterRow* row = meter_row;
-    if (row->stock) return 0;
-    u32 d = row->bar;
-    grid_ours[GRID_D] = grid_ours[GRID_D] + 1u;
-    grid_last[GRID_D] = d;
-    return d;
+// The meter out of the member's text, {"click":8,"den":8,"num":7,"version":1} in any order, or meter 4's
+// {"bottom":8,"click":8,"top":7,"version":1} (v13; the same members by other names, the same click): its row, or METERS when the
+// text is not a meter this pack offers (another version, a meter it does not know, a click other than 4 or 8: the tape
+// then plays in 4/4, and the value is written again only when the owner picks a meter). `click` (v10) is kept for an
+// x/8 meter: 4 for quarter notes, 8 for eighth notes; without it (a tape of v9's, or an x/4 meter) eighth notes. Older
+// versions of the pack read past the member.
+static u32 read_kept(const char* t, u32* on_quarters) {
+    int got[4] = {-1, -1, KEPT_VERSION, 8};                // num, den, version, click
+    const char* p = skip(t);
+    if (*p != '{') return (u32)METERS;
+    p = skip(p + 1);
+    for (;;) {
+        if (*p != '"') return (u32)METERS;
+        const char* name = ++p;
+        while (*p && *p != '"') ++p;
+        if (*p != '"') return (u32)METERS;
+        u32 n = (u32)(p - name);
+        p = skip(p + 1);
+        if (*p != ':') return (u32)METERS;
+        p = skip(p + 1);
+        if (*p < '0' || *p > '9') return (u32)METERS;
+        int v = 0;
+        while (*p >= '0' && *p <= '9') {
+            if (v > 1000) return (u32)METERS;
+            v = v * 10 + (*p - '0');
+            ++p;
+        }
+        int k = n == 3 && name[0] == 'n' && name[1] == 'u' && name[2] == 'm' ? 0
+              : n == 3 && name[0] == 't' && name[1] == 'o' && name[2] == 'p' ? 0                     // v13: meter 4's
+              : n == 3 && name[0] == 'd' && name[1] == 'e' && name[2] == 'n' ? 1
+              : n == 6 && name[0] == 'b' && name[1] == 'o' && name[2] == 't' && name[3] == 't' && name[4] == 'o' && name[5] == 'm' ? 1
+              : n == 7 && name[0] == 'v' && name[1] == 'e' && name[2] == 'r' && name[3] == 's' && name[4] == 'i' && name[5] == 'o' && name[6] == 'n' ? 2
+              : n == 5 && name[0] == 'c' && name[1] == 'l' && name[2] == 'i' && name[3] == 'c' && name[4] == 'k' ? 3
+              : -1;
+        if (k >= 0) got[k] = v;
+        p = skip(p);
+        if (*p == ',') { p = skip(p + 1); continue; }
+        if (*p != '}') return (u32)METERS;
+        break;
+    }
+    if (got[2] != KEPT_VERSION || got[0] < 0 || got[1] < 0 || (got[3] != 4 && got[3] != 8)) return (u32)METERS;
+    const u32 index = find((u32)got[0], (u32)got[1]);
+    *on_quarters = index < (u32)METERS && METER_ROWS[index].den == 8u && got[3] == 4 ? 1u : 0u;
+    return index;
 }
 
-// Shift and help in any mode: the page opens, or closes when it is shown. On the page: the blue knob the top number,
-// the second the bottom, a press of the third back to 4/4, the red knob the click of an x/8 meter (right: eighth
-// notes, left: quarter notes); the third knob's turns and the other presses are taken and ignored.
+// The click as kept: whether an x/8 meter is on quarter notes (always 0 for x/4, which has no choice).
+static u32 kept_quarters(u32 index, u32 q) { return METER_ROWS[index].den == 8u ? q : 0u; }
+
+static void text_kept(u32 index, u32 q, u32 v4 = 0) {      // its members in the order of their names, as the base hands them back
+    const MeterRow& row = METER_ROWS[index];               // v4: meter 4's form, {"bottom":..,"click":..,"top":..,"version":1}
+    char* t = keeps.text;
+    u32 at = put_text(t, 0, "{");
+    if (v4) { at = put_text(t, at, "\"bottom\":"); at = put_number(t, at, row.den); at = put_text(t, at, ","); }
+    if (row.den == 8u) at = put_text(t, at, kept_quarters(index, q) ? "\"click\":4," : "\"click\":8,");
+    if (!v4) { at = put_text(t, at, "\"den\":"); at = put_number(t, at, row.den); at = put_text(t, at, ","); }
+    at = put_text(t, at, v4 ? "\"top\":" : "\"num\":");
+    at = put_number(t, at, row.num);
+    at = put_text(t, at, ",\"version\":");
+    at = put_number(t, at, KEPT_VERSION);
+    t[at++] = '}';
+    t[at] = 0;
+}
+
+static void say(const char* what, u32 index, u32 q) {
+    if (keeps.lines >= (u32)LOG_LINES) return;
+    ++keeps.lines;
+    char text[32];
+    meter_text(text, index, q);
+    op1f_log(3, LOG_FILE, 1, "meter: %s %s", what, text);
+}
+
+static void tape_loaded(int made) {
+    // v13: meter 4's member first (a tape of meter 4's, or one this version wrote, which holds both alike), else v12's
+    u32 q = 0, index = (u32)METERS;
+    int got = op1f_value_get(&op1f_card_meter, OP1F_KEEP_TAPE, 0, KEPT_V4, keeps.text, sizeof keeps.text);
+    if (got == OP1F_NOT_NOW) return;                       // asked again at the next frame, nothing said
+    if (got >= 0) index = read_kept(keeps.text, &q);
+    if (index >= (u32)METERS) {
+        got = op1f_value_get(&op1f_card_meter, OP1F_KEEP_TAPE, 0, KEPT, keeps.text, sizeof keeps.text);
+        if (got == OP1F_NOT_NOW) return;
+        if (got >= 0) index = read_kept(keeps.text, &q);
+    }
+    keeps.load_waits = 0;
+    if (got < 0 && got != OP1F_NO_FILE && got != OP1F_TOO_LARGE) {
+        keeps.tape = 0;
+        keeps.held = 0;
+        if (keeps.lines < (u32)LOG_LINES) {
+            ++keeps.lines;
+            op1f_log(2, LOG_FILE, 2, "meter: the base does not keep the meter with the tape (answer %d): it stays as set until the next start", got);
+        }
+        return;
+    }
+    keeps.tape = 1;
+    if (index < (u32)METERS) {
+        chosen = index;
+        quarters = q;
+        keeps.held = 1;
+        keeps.held_index = index;
+        keeps.held_quarters = q;
+        say("the tape's meter is", index, q);
+    } else {
+        chosen = (u32)FOUR_FOUR;                           // a new tape, or one from before: 4/4, written only once the owner picks
+        quarters = 0;
+        keeps.held = 1;
+        keeps.held_index = (u32)FOUR_FOUR;
+        keeps.held_quarters = 0;
+        say(made ? "a new tape: its meter is" : "the tape holds no meter of this pack's: its meter is", (u32)FOUR_FOUR, 0);
+    }
+}
+
+static void tape_keep() {
+    if (!keeps.tape || keeps.load_waits) return;
+    const u32 q = kept_quarters(chosen, quarters);
+    if (keeps.held && keeps.held_index == chosen && keeps.held_quarters == q) return;
+    text_kept(chosen, q, 1);                               // v13: meter 4's member first, then v12's
+    int answer = op1f_value_set(&op1f_card_meter, OP1F_KEEP_TAPE, 0, KEPT_V4, keeps.text);
+    if (answer == OP1F_NOT_NOW) return;                    // set at the next frame, nothing said
+    if (answer == 0) {
+        text_kept(chosen, q);
+        answer = op1f_value_set(&op1f_card_meter, OP1F_KEEP_TAPE, 0, KEPT, keeps.text);
+        if (answer == OP1F_NOT_NOW) return;                // both set again at the next frame
+    }
+    if (answer != 0) {
+        keeps.tape = 0;
+        keeps.held = 0;
+        if (keeps.lines < (u32)LOG_LINES) {
+            ++keeps.lines;
+            op1f_log(2, LOG_FILE, 3, "meter: the meter could not be kept with the tape (answer %d)", answer);
+        }
+        return;
+    }
+    keeps.held = 1;
+    keeps.held_index = chosen;
+    keeps.held_quarters = q;
+    say("kept with the tape:", chosen, q);
+}
+
+// ---------------------------------------------------------------- the keys and the knob, on the thread that handles keys
+
+static volatile int turned;                                // the blue knob's steps, 1024 a step, summed
+static volatile int tan_turned;                            // the tan knob's, the same way (v10: the click of x/8)
+static volatile int orange[TURNS];                         // the orange knob's turns, each as the firmware handed it
+static volatile u32 orange_in, orange_out;                 // written by the input function and the frame function
+static volatile u32 orange_clicks;                         // the orange knob's presses
+static volatile u32 grey_clicks;                           // v13: the grey knob's presses: 4/4 again (meter 4's third knob)
+static u32 st_clicks;                                      // those handed on (the frame function's)
+static void* page_doc;                                     // the page's picture, made once at its first opening (v12)
+static volatile u32 page_made, page_wanted;                // v12: made; asked for by a key, to show once made
+static volatile u32 keys;
+
 extern "C" int meter_input(const Op1fInput* e) OP1F_NAMED("meter_input");
 extern "C" int meter_input(const Op1fInput* e) {
     if (e->bytes < (u32)INPUT_LEVEL_2) return 0;
-    if (e->what == (u32)OP1F_DOWN_SHIFT && e->key == (u32)KEY_HELP) {
+    if (e->what == (u32)OP1F_DOWN_SHIFT && e->key == (u32)KEY_METRONOME) {     // the way in and out, in any mode
         keys = keys + 1u;
-        if (e->mine) op1f_page_close(CARD);
-        else op1f_page_show(CARD, 0, 0);                            // the base's blank page, painted each frame
+        if (e->mine) op1f_page_close(&op1f_card_meter);
+        else if (page_made) op1f_page_show(&op1f_card_meter, page_doc, 0);    // its own picture
+        else page_wanted = 1;                                                  // v12: the frame makes it, then shows it
         return 1;
     }
-    if (e->what == (u32)OP1F_UP) return 1;                          // the up of a key whose down this pack took
+    if (e->what == (u32)OP1F_UP) return 1;                                     // the up of a key whose down this pack took
     if (!e->mine) return 0;
+    if (e->what == (u32)OP1F_DOWN && e->key >= (u32)KEY_SYNTH && e->key <= (u32)KEY_MIXER) {   // a mode key: its mode's
+        op1f_page_close(&op1f_card_meter);                                     // screen, as from the BPM page (v9). The key of
+        return e->key - (u32)KEY_SYNTH == e->mode ? 1 : 0;                     // the mode the unit is in is taken: its screen
+    }                                                                          // comes back; another goes on to change the mode
+    if (e->what == (u32)OP1F_DOWN && e->key >= (u32)KEY_T1 && e->key <= (u32)KEY_T4) {   // v11: a key under the screen,
+        op1f_page_close(&op1f_card_meter);                                     // as from the BPM page: the page closes and
+        return 0;                                                              // the key goes on (its page of the mode shows)
+    }
+    if (e->what == (u32)OP1F_DOWN && e->key == (u32)KEY_METRONOME) {           // the metronome key alone: the tempo screen
+        op1f_page_close(&op1f_card_meter);
+        return 0;
+    }
     if (e->what == (u32)OP1F_TURN) {
         if (e->key >= (u32)KNOBS) return 0;
-        if (e->key <= (u32)KNOB_BOTTOM) turned[e->key] = turned[e->key] + (e->turn >> 10);   // 1024 a step
-        else if (e->key == (u32)KNOB_CLICK) turned_click = turned_click + (e->turn >> 10);
-        else ignored = ignored + 1u;
+        if (e->key == 0u) turned = turned + e->turn;
+        if (e->key == (u32)TAN) tan_turned = tan_turned + e->turn;
+        if (e->key == (u32)ORANGE) {                                           // the metronome's level, as on the BPM page:
+            u32 at = orange_in;                                                // each turn handed on as it came, at the frame
+            if (at - orange_out < (u32)TURNS) { orange[at & (u32)(TURNS - 1)] = e->turn; orange_in = at + 1u; }
+        }
+        return 1;                                                              // the other knobs too: nothing moves unseen
+    }
+    if (e->key == (u32)(CLICK0 + GREY) && e->what == (u32)OP1F_DOWN) {         // v13: the grey knob's press, 4/4
+        grey_clicks = grey_clicks + 1u;
         return 1;
     }
-    if (e->key == (u32)CLICK_RESET && e->what == (u32)OP1F_DOWN) { resets = resets + 1u; return 1; }
+    if (e->key == (u32)(CLICK0 + ORANGE) && e->what == (u32)OP1F_DOWN) {       // the orange knob's press: the sound, as on
+        orange_clicks = orange_clicks + 1u;                                    // the BPM page, at the frame
+        return 1;
+    }
     if (e->key >= (u32)PRESS0 && e->key < (u32)(PRESS0 + KNOBS)) return 1;
     if (e->key >= (u32)CLICK0 && e->key < (u32)(CLICK0 + KNOBS)) return 1;
     return 0;
 }
 
-// ---- the frame function's: texts, the tape's value, the page
-static char* put(char* p, char* stop, const char* text) {
-    while (*text && p < stop) *p++ = *text++;
-    return p;
-}
-static char* put_number(char* p, char* stop, u32 v) {               // no division: powers of ten taken off
-    static const u32 TENS[10] = { 1000000000u, 100000000u, 10000000u, 1000000u, 100000u, 10000u, 1000u, 100u, 10u, 1u };
-    u32 started = 0;
-    for (u32 i = 0; i < 10u; ++i) {
-        u32 digit = 0;
-        while (v >= TENS[i]) { v -= TENS[i]; ++digit; }
-        if (digit || started || i == 9u) {
-            if (p < stop) *p++ = (char)('0' + digit);
-            started = 1;
-        }
-    }
-    return p;
-}
-static int text_width(const char* text, int scale) {                // as op1f_paint_text answers it
-    int n = 0;
-    while (text[n]) ++n;
-    return n ? (6 * n - 1) * scale : 0;
-}
-static int is_space(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+// ---------------------------------------------------------------- the page: a picture of its own (meter-page.svg)
 
-// A whole number member of the value's text: 1 and *out when "name": digits stands there, else 0.
-static int member(const char* t, const char* name, int* out) {
-    u32 n = 0;
-    while (name[n]) ++n;
-    for (const char* p = t; *p; ++p) {
-        if (*p != '"') continue;
-        const char* q = p + 1;
-        u32 i = 0;
-        while (i < n && q[i] == name[i]) ++i;
-        if (i != n || q[n] != '"') {                                // another text: to its end
-            while (*q && *q != '"') ++q;
-            if (!*q) return 0;
-            p = q;
-            continue;
-        }
-        q += n + 1;
-        while (is_space(*q)) ++q;
-        if (*q != ':') return 0;
-        ++q;
-        while (is_space(*q)) ++q;
-        int v = 0, digits = 0;
-        while (*q >= '0' && *q <= '9' && digits < 6) { v = v * 10 + (*q - '0'); ++q; ++digits; }
-        if (!digits) return 0;
-        *out = v;
-        return 1;
-    }
-    return 0;
-}
-
-// The tape's value: {"bottom":8,"top":7,"version":1}, members in any order. 1 with the two set when it is this form.
-// "click" (version 4 of the pack; the value's own version stays 1, and an older pack reads over it): 4 the click of an
-// x/8 meter on quarter notes, 8 or no such member on eighth notes.
-static int read_kept(const char* t, u32* top, u32* bottom, u32* eighths) {
-    int tp = 0, bt = 0, v = 0, ck = 8;
-    if (!member(t, "top", &tp) || !member(t, "bottom", &bt) || !member(t, "version", &v)) return 0;
-    if (v != VERSION || tp < 1 || tp > (int)TOP_MOST || (bt != 4 && bt != 8)) return 0;
-    if (member(t, "click", &ck) && ck != 4 && ck != 8) return 0;
-    *top = (u32)tp;
-    *bottom = (u32)bt;
-    *eighths = ck == 8;
-    return 1;
-}
-static void write_kept(char* text, u32 top, u32 bottom, u32 eighths) {
-    char* stop = text + TEXT_ROOM - 1;
-    char* p = put(text, stop, "{\"bottom\":");
-    p = put_number(p, stop, bottom);
-    if (bottom == 8u) p = put(p, stop, eighths ? ",\"click\":8" : ",\"click\":4");
-    p = put(p, stop, ",\"top\":");
-    p = put_number(p, stop, top);
-    p = put(p, stop, ",\"version\":1}");
-    *p = 0;
-}
-
+// The page is a picture of this pack's (scripts/meter_face.py), put together on the unit from its own BPM page
+// (tempo.svg: the panels, the link, both metronomes, the ochre box, the level line, the placeholders of its values)
+// and its own font (op_font_34.svg: the big figures, the words), with our groups and dots between. Its parts are shown,
+// hidden and moved here; its values are set in the firmware's own letters, in the BPM page's own placeholders.
+#include "meter_face.h"
 static struct {
-    u32 started, frames, said, said_changes, top, bottom, eighths, said_word, moved_ms, from_tape;
-    u32 tape, load_waits, probed, held, held_word, keep_off, kept, damaged;
-    int seen[2], seen_click;
-    u32 resets_seen, calls_seen, calls_ms, countdown;
-    char text[TEXT_ROOM];
-    char line[TEXT_ROOM];
-    QuietGate quiet;
-} st;
+    void* num[17];                                         // the numerators' figures, by numerator (1 .. 16)
+    void* den4; void* den8;
+    void* beats[MT_LAYOUTS];                               // each set of dots (v13: meters that draw alike share one)
+    void* lit[MT_LAYOUTS][MT_DOTS_MOST];                   // each set's lit dot for each of its beats
+    void* unit[MT_CLICKS];                                 // the click, in the ochre box: quarter notes, eighth notes
+    void* flash;
+    void* sig;                                             // the figures together, moved to stand in the panel's middle
+    void* level;                                           // the BPM page's level line, scaled by the metronome's level
+    void* pend; void* pend2;                               // the two metronomes' arms
+    void* click;                                           // the click dot: the metronome's first sound
+    u32 meter_was;                                         // the meter of the table's values, or none
+    u32 unit_was;                                          // the click word shown, or none
+    u32 made, shown_meter, lit_was, flash_until;
+    int flash_on;
+    u32 step_was;                                          // the step of the bar last lit (eighths for x/8), or none
+    int level_was;                                         // the level line's scale last set, or -1
+    u32 ms_was;                                            // the last frame's time, for the arm's step
+} pg;
 
-static u32 word_now() { return meter_make(st.top, st.bottom, st.eighths); }
+static struct {                                            // the tape's beats, followed at every frame, shown or not
+    u32 seen, ms;                                          // the last beat's number and when it came (ms)
+    u32 gap;                                               // ms between the last two beats in a row (kept across stops; 0 until seen)
+} beat;
 
-static void take(u32 top, u32 bottom, u32 eighths) { st.top = top; st.bottom = bottom; st.eighths = eighths; }
+static void show(void* part, int on) { if (part) op1f_show(part, on); }
 
-static void tape_loaded() {
-    int got = op1f_value_get(CARD, OP1F_KEEP_TAPE, 0, KEPT, st.text, sizeof st.text);
-    if (got == OP1F_NOT_NOW) return;                                // asked again at the next frame, nothing said
-    st.load_waits = 0;
-    st.tape = 1;
-    u32 top = 4, bottom = 4, eighths = 1;
-    if (got >= 0 && read_kept(st.text, &top, &bottom, &eighths)) {
-        st.from_tape = 1;
-    } else {
-        st.from_tape = 0;                                           // a tape with none of ours (new, or from before): 4/4
-        top = 4; bottom = 4; eighths = 1;
-        if (got != OP1F_NO_FILE) {
-            st.damaged = st.damaged + 1u;
-            if (st.said < (u32)SAID_MOST) {
-                ++st.said;
-                op1f_log(2, LOG_FILE, 2, "meter: the tape's %s is not this form (answer %d): 4/4", KEPT, got);
-            }
-        }
-    }
-    take(top, bottom, eighths);
-    st.held = 1;                                                    // what the tape holds, or 4/4 for none: nothing to write
-    st.held_word = word_now();
+static void* node_n(const char* pre, u32 a, const char* sep = 0, u32 b = 0) {   // "pre<a>" or "pre<a><sep><b>"
+    char n[24];
+    u32 at = put_text(n, 0, pre);
+    at = put_number(n, at, a);
+    if (sep) { at = put_text(n, at, sep); at = put_number(n, at, b); }
+    n[at] = 0;
+    return op1f_node(page_doc, n);
 }
 
-// The start: L7 tells no load for the tape at the start (OP1F_KEPT_START is the sounds' alone), so the tape's value is
-// read once, as maqam does. Only a value of this form is taken; anything else, "no value" too, waits for a load to be
-// told, so that nothing is set over a tape's own value before it has been read (the docs do not say whether "no value"
-// can come before the base has read the tape). Until then the meter shows and sounds, but is not kept.
-static void tape_at_start() {
-    int got = op1f_value_get(CARD, OP1F_KEEP_TAPE, 0, KEPT, st.text, sizeof st.text);
-    if (got == OP1F_NOT_NOW) return;
-    st.probed = 1;
-    u32 top = 4, bottom = 4, eighths = 1;
-    if (got < 0 || !read_kept(st.text, &top, &bottom, &eighths)) return;
-    st.from_tape = 1;
-    take(top, bottom, eighths);
-    st.tape = 1;
-    st.held = 1;
-    st.held_word = word_now();
-}
+// A value centred on its placeholder, a copy of the BPM page's own for its value there: the firmware makes its label
+// at that placeholder's middle and top, at its height (level 4).
+static void centred(const char* part, const char* text, int width) { op1f_text_set(page_doc, part, text, width, OP1F_CENTRE); }
 
-static void tape_keep() {
-    if (!st.tape || st.load_waits || st.keep_off) return;
-    if (st.held && st.held_word == word_now()) return;
-    write_kept(st.text, st.top, st.bottom, st.eighths);
-    int answer = op1f_value_set(CARD, OP1F_KEEP_TAPE, 0, KEPT, st.text);
-    if (answer == OP1F_NOT_NOW) return;                             // a load not yet told: set at the next frame
-    if (answer != 0) {
-        st.keep_off = 1;
-        op1f_log(2, LOG_FILE, 3, "meter: the base does not keep %s with the tape (answer %d): the meter is not kept", KEPT, answer);
+static void make_page() {
+    pg.made = 1;
+    page_made = 1;
+    page_doc = op1f_picture(&op1f_card_meter, "meter-page.svg");
+    if (page_doc == 0) {
+        op1f_log(2, LOG_FILE, 6, "meter: its page's picture could not be made: the page is the base's blank one");
         return;
     }
-    st.kept = st.kept + 1u;
-    st.held = 1;
-    st.held_word = word_now();
-}
-
-static u32 clamped(u32 value, int steps, u32 least, u32 most) {
-    int v = (int)value + steps;
-    return v < (int)least ? least : v > (int)most ? most : (u32)v;
-}
-
-// "7/8"
-static char* put_meter(char* p, char* stop, u32 w) {
-    p = put_number(p, stop, meter_top(w));
-    p = put(p, stop, "/");
-    return put_number(p, stop, meter_bottom(w));
-}
-// "accent every 3 beats", "accent on every beat"; "accent every 7 eighth notes"
-static char* put_period(char* p, char* stop, u32 w) {
-    u32 per = meter_p(w);
-    if (per == 1u) return put(p, stop, meter_eighths(w) ? "accent on every eighth note" : "accent on every beat");
-    p = put(p, stop, "accent every ");
-    p = put_number(p, stop, per);
-    return put(p, stop, meter_eighths(w) ? " eighth notes" : " beats");
-}
-static const char* x8_note(u32 w) {
-    if (meter_bottom(w) != 8u) return "";
-    if (meter_eighths(w)) return "the click is on eighth notes (red knob left: on quarter notes)";
-    if (meter_top(w) & 1u) return "the click is on quarter notes: an odd x/8 is accented every two bars";
-    return "the click is on quarter notes: a bar of x/8 is half as many clicks";
-}
-
-static void paint_centre(void* canvas, int x, int y, const char* text, unsigned colour, int scale) {
-    op1f_paint_text(canvas, x - (text_width(text, scale) >> 1), y, text, colour, scale);
-}
-
-static void paint_page(void* canvas, u32 w, u32 running) {
-    char* stop = st.line + TEXT_ROOM - 1;
-    char* p = put_meter(st.line, stop, w); *p = 0;
-    paint_centre(canvas, 240, 12, st.line, LIGHT_GREY, 8);
-    p = put_period(st.line, stop, w); *p = 0;
-    paint_centre(canvas, 240, 80, st.line, OCHRE, 2);
-    paint_centre(canvas, 240, 102, x8_note(w), MID_GREY, 1);
-    // the bar: P dots, the first marked, the beat the click is on lit while the metronome runs
-    u32 per = meter_p(w);
-    int pitch = per > 1u ? 28 : 0;
-    if (per > 14u) pitch = 26;
-    int x0 = 240 - (int)((per - 1u) * (u32)pitch >> 1);
-    u32 lit = running ? map_pos : 0xffu;
-    for (u32 i = 0; i < per; ++i) {
-        int x = x0 + (int)i * pitch;
-        if (i == 0u) op1f_paint_box(canvas, x - 10, 124, 20, 20, OCHRE);
-        unsigned c = i == lit ? LIGHT_BLUE : (i == 0u ? DARK_GREY : MID_GREY);
-        op1f_paint_box(canvas, x - 7, 127, 14, 14, c);
+    for (u32 i = 0; i < (u32)METERS; ++i) {               // a figure for each numerator the list has
+        u32 n = METER_ROWS[i].num;
+        if (n <= 16u && pg.num[n] == 0) { pg.num[n] = node_n("mt_n", n); show(pg.num[n], 0); }
     }
-    if (running) {
-        p = put(st.line, stop, meter_eighths(w) ? "eighth " : "beat ");
-        p = put_number(p, stop, map_pos + 1u);
-        p = put(p, stop, " of ");
-        p = put_number(p, stop, per);
-        *p = 0;
+    pg.den4 = op1f_node(page_doc, "mt_d4"); pg.den8 = op1f_node(page_doc, "mt_d8");
+    for (u32 i = 0; i < (u32)MT_LAYOUTS; ++i) {
+        pg.beats[i] = node_n("mt_b", i);
+        show(pg.beats[i], 0);
+        for (u32 k = 0; k < (u32)MT_DOTS_MOST; ++k) {
+            pg.lit[i][k] = k < MT_LAYOUT_DOTS[i] ? node_n("mt_l", i, "_", k) : 0;
+            show(pg.lit[i][k], 0);
+        }
+    }
+    for (u32 k = 0; k < (u32)MT_CLICKS; ++k) { pg.unit[k] = node_n("mt_c", k); show(pg.unit[k], 0); }
+    pg.flash = op1f_node(page_doc, "mt_flash");
+    show(pg.flash, 0);
+    pg.sig = op1f_node(page_doc, "mt_sig");
+    pg.level = op1f_node(page_doc, "mt_level");
+    pg.pend = op1f_node(page_doc, "mt_pend");
+    pg.pend2 = op1f_node(page_doc, "mt_pend2");
+    pg.click = op1f_node(page_doc, "mt_click");
+    centred("mt_bar", "-.-", 150);                         // the values' labels made now, before the page first shows
+    centred("mt_tn1", "4", 76);
+    centred("mt_tn2", "4", 76);
+    pg.meter_was = 0xffffffffu;
+    pg.unit_was = 0xffffffffu;
+    pg.shown_meter = 0xffffffffu;
+    pg.lit_was = 0xffffffffu;
+    pg.step_was = 0xffffffffu;
+    pg.level_was = -1;
+}
+
+// n / d and n mod d for n below d x 2^21, by restoring subtraction (no division).
+static u32 divmod(u32 n, u32 d, u32* rest) {
+    u32 q = 0;
+    for (int k = 20; k >= 0; --k) {
+        u32 t = d << k;
+        if (t <= n) { n -= t; q |= 1u << k; }
+    }
+    *rest = n;
+    return q;
+}
+
+// A float's bits as a whole number that orders as the float does (the BPM page's own comparisons).
+static int ordered(u32 f) { int v = (int)(f & 0x7fffffffu); return f >> 31 ? -v : v; }
+
+// The level line, as the BPM page scales its own: by the level (a 32768th) in 1024ths, about its foot. The BPM page
+// multiplies a move to the foot, the scale and a move back in 1024ths, each product rounded down: the foot's place
+// less the foot's place times the scale, rounded down.
+static void level_line() {
+    int w = *fw.level;
+    int l = w >= 0 ? w >> 5 : -((-w) >> 5);                // (w / 32768.0) x 1024.0, towards 0, as the BPM page has it
+    if (l == pg.level_was || pg.level == 0) return;
+    pg.level_was = l;
+    const int m[9] = { 1024, 0, 0, 0, l, 0, 0, LEVEL_Y + ((-LEVEL_Y * l) >> 10), 1024 };
+    op1f_move(pg.level, m);
+}
+
+// The arms, as the BPM page swings its own, on its own state: from where the metronome is in its beat, x = that and a
+// half, less whole ones down to 1 at most; while the tape records or plays, x falling back means a new swing, which
+// turns the way. The angle is (1 - cos(x pi / 2)) x 1.5 - 0.75 radians one way, cos(x pi / 2) x 1.5 - 0.75 the other,
+// slewed at 20 1024ths of a radian a ms at most, and both arms turn by it about their feet. The steps are the BPM page's
+// own float steps, in its order, so the angles are its own to the last bit.
+static void swing(u32 dt) {
+    if (pg.pend == 0 && pg.pend2 == 0) return;
+    if (*fw.guard == 0 && fw.guard_take((void*)fw.guard)) {   // the arm's value is made at its first use, as the BPM page does
+        fw.slew_init(fw.slew, ARM_RATE);
+        fw.guard_done((void*)fw.guard);
+    }
+    u32 x = fw.fadd(fw.phase(), F_HALF);
+    while (ordered(F_ONE) < ordered(x) && (int)((x & 0x7fffffffu) - F_NAN) < 0) x = fw.fsub(x, F_ONE);
+    u32 mode = *fw.tape;
+    if (mode == 1u || mode == 2u) {
+        u32 last = *fw.last, ax = x & 0x7fffffffu, al = last & 0x7fffffffu;
+        u32 most = (int)ax > (int)al ? ax : al;
+        if (ordered(x) < ordered(last) && (int)(most - F_NAN) < 0) *fw.flag = *fw.flag == 0 ? 1 : 0;
+    }
+    *fw.last = x;
+    u32 c = fw.fsin(fw.fadd(fw.fdiv(fw.fmul(x, F_PI), F_TWO), F_HALF_PI));
+    if (*fw.flag == 0) c = fw.fsub(F_ONE, c);
+    int angle = fw.fint(fw.fmul(fw.fsub(fw.fmul(c, F_ONE_HALF), F_THREE_QUARTERS), F_1024));
+    fw.slew_set(fw.slew, angle);
+    fw.slew_step(fw.slew, (int)dt);
+    if (pg.pend) { MtMatrix m = fw.turn(PEND_X, PEND_Y, fw.slew_now(fw.slew)); op1f_move(pg.pend, m.m); }
+    if (pg.pend2) { MtMatrix m = fw.turn(PEND2_X, PEND2_Y, fw.slew_now(fw.slew)); op1f_move(pg.pend2, m.m); }
+}
+
+// The tape's own beats: the number the accent routine keeps. A new number is a beat that has just begun; with none for
+// a second and a half the tape is taken as stopped. Followed at every frame, so a page opened after the tape stopped
+// lights nothing.
+// v11: a beat may be longer than a second and a half (40 BPM, or a slow tape: 80 BPM at -12 is 1.5 s), so the gap is
+// measured up to 6 s and the tape is taken as stopped after a beat and a half with no beat (1.5 s at least).
+enum { GAP_MOST = 6000, STILL_LEAST = 1500 };
+static u32 still_after() { u32 w = beat.gap + (beat.gap >> 1); return w < (u32)STILL_LEAST ? (u32)STILL_LEAST : w; }
+static void follow(u32 ms) {
+    u32 n = op1f_meter_words[3];
+    if (n != beat.seen) {
+        if (beat.seen != 0u && n == beat.seen + 1u && ms - beat.ms < (u32)GAP_MOST) beat.gap = ms - beat.ms;
+        beat.seen = n;
+        beat.ms = ms;
+    }
+}
+
+static void dress(u32 ms, u32 dt) {
+    const MeterRow& row = METER_ROWS[chosen];
+    char text[16];
+    const u32 eighths = on_eighths(chosen, quarters);
+    if (pg.meter_was != chosen) {
+        u32 at = put_number(text, 0, row.num); text[at] = 0;
+        centred("mt_tn1", text, 76);
+        at = put_number(text, 0, row.den); text[at] = 0;
+        centred("mt_tn2", text, 76);
+        pg.meter_was = chosen;
+    }
+    if (pg.unit_was != eighths) {                          // the click in the ochre box, where the BPM page shows what
+        for (u32 i = 0; i < (u32)MT_CLICKS; ++i) show(pg.unit[i], i == eighths);   // its tan knob sets
+        pg.unit_was = eighths;
+    }
+    if (pg.shown_meter != chosen) {                        // the figures and the dots of another meter
+        if (pg.shown_meter < (u32)METERS) {
+            show(pg.num[METER_ROWS[pg.shown_meter].num], 0);
+            show(pg.beats[MT_LAYOUT[pg.shown_meter]], 0);
+        }
+        show(pg.num[row.num], 1);
+        if (pg.sig) { const int m[9] = { 1024, 0, 0, 0, 1024, 0, MT_SIG_DX[chosen], 0, 1024 }; op1f_move(pg.sig, m); }
+        show(pg.den4, row.den == 4u);
+        show(pg.den8, row.den == 8u);
+        show(pg.beats[MT_LAYOUT[chosen]], 1);
+        if (pg.lit_was != 0xffffffffu) { show(pg.lit[pg.lit_was >> 8][pg.lit_was & 255u], 0); pg.lit_was = 0xffffffffu; }
+        pg.shown_meter = chosen;
+    }
+    // the BPM page's metronome: its level line, its click dot while the first sound is chosen, its arms
+    level_line();
+    show(pg.click, *fw.sound == 0u);
+    swing(dt);
+    u32 n = beat.seen;
+    u32 playing = (int)n > 0 && ms - beat.ms < still_after();
+    u32 lit = 0xffffffffu;
+    if (playing) {
+        // Where the tape is in the bar, in the bar's own steps: quarters for x/4, eighths for x/8. On eighth notes (v10)
+        // the click's number counts eighths. On quarter notes an x/8 meter's clicks are two eighths each, so the eighth
+        // between two clicks lights half a beat after the first: every eighth lights in turn, 1 2 3 4 5, and not only
+        // those a click falls on (1 3 5 2 4 in 5/8). Half a beat is half the gap between the last two clicks; before two
+        // have come, only the eighths on the clicks light.
+        u32 e = n - 1u;
+        if (row.den == 8u && !eighths) {
+            e <<= 1;
+            if (beat.gap != 0u && ms - beat.ms >= (beat.gap >> 1)) e += 1u;
+        }
+        u32 pos = 0, bar = divmod(e, row.num, &pos);
+        lit = ((u32)MT_LAYOUT[chosen] << 8) | pos;
+        if (e != pg.step_was) {                            // a new step: beat one flashes the panel's edge, until the next
+            pg.flash_until = pos == 0u ? ms + 120u : ms;  // step or for 120 ms
+            pg.step_was = e;
+        }
+        u32 at = put_number(text, 0, bar + 1u);          // bar.beat, as PLAY BPM shows its value
+        at = put_text(text, at, ".");
+        at = put_number(text, at, pos + 1u);
+        text[at] = 0;
+        centred("mt_bar", text, 150);
     } else {
-        p = put(st.line, stop, map_beats ? "metronome stopped" : "no beat seen yet: start the metronome"); *p = 0;
+        centred("mt_bar", "-.-", 150);
+        pg.step_was = 0xffffffffu;
     }
-    paint_centre(canvas, 240, 156, st.line, running ? BLUE : MID_GREY, 1);
-    paint_centre(canvas, 240, 176, "the tape's bar lines, snap and jumps and the count-in follow the meter", MID_GREY, 1);
-    paint_centre(canvas, 240, 200, "blue: top  second: 4 or 8  red: x/8 click  press third: 4/4  shift+help: close", GREY, 1);
+    if (lit != pg.lit_was) {
+        if (pg.lit_was != 0xffffffffu) show(pg.lit[pg.lit_was >> 8][pg.lit_was & 255u], 0);
+        if (lit != 0xffffffffu) show(pg.lit[lit >> 8][lit & 255u], 1);
+        pg.lit_was = lit;
+    }
+    int on = (int)(pg.flash_until - ms) > 0;
+    if (on != pg.flash_on) { show(pg.flash, on); pg.flash_on = on; }
 }
 
-// Over the unit's own tempo screen (screen 42, docs/base.md): the meter small, top right.
-static void paint_tempo(void* canvas, u32 w) {
-    char* stop = st.line + TEXT_ROOM - 1;
-    char* p = put_meter(st.line, stop, w); *p = 0;
-    op1f_paint_text(canvas, 472 - text_width(st.line, 2), 6, st.line, OCHRE, 2);
+// The orange knob's turns and presses, handed to the BPM page's controller as the firmware hands it its own: the
+// metronome's level (its value 0 to 64, 511 a step) and its sound. On the display thread, at the frame after.
+static void orange_knob() {
+    if (orange_out == orange_in && orange_clicks == st_clicks) return;
+    void* controller = fw.controller();
+    while (orange_out != orange_in) {
+        u32 at = orange_out;
+        fw.knob(controller, ORANGE, orange[at & (u32)(TURNS - 1)]);
+        orange_out = at + 1u;
+    }
+    while (st_clicks != orange_clicks) {
+        const u32 record[4] = { (u32)ORANGE_CLICK, 127u, 0u, 0u };
+        fw.key(controller, record);
+        ++st_clicks;
+    }
 }
+
+// ---------------------------------------------------------------- the frame function, on the display thread
+
+static struct { u32 started; int seen, tan_seen; u32 grey_seen; } st;
 
 extern "C" void meter_frame(const Op1fFrame* now) OP1F_NAMED("meter_frame");
 extern "C" void meter_frame(const Op1fFrame* now) {
     if (now->bytes < (u32)FRAME_LEVEL_4) return;
     if (!st.started) {
         st.started = 1;
-        take(4, 4, 1);
-        st.said_word = word_now();
-        st.seen[0] = turned[0]; st.seen[1] = turned[1]; st.seen_click = turned_click;
-        st.resets_seen = resets;
-        st.moved_ms = now->ms;
-        op1f_log(3, LOG_FILE, 1, "meter: its place is the metronome's beat function 0x8f00ef54 (a jump, a trampoline of 8 bytes), "
-                 "OS 1.7.3 only; the meter 4/4 until the tape's is read, an accent every 4 beats");
-        op1f_log(3, LOG_FILE, 8, "meter: version 4: the tape follows the meter at four places: A 8fc83362 lines to a bar, B 8fc8338e line "
-                 "spacing, C 8fc9f19a snap unit and jumps, D 8c0c2ca2 the bar winding stops at; 4/4 and 8/8: the firmware's own");
-        op1f_log(3, LOG_FILE, 10, "meter: version 4: the count-in is one bar of clicks: its step 8f01fd00, the metronome's record 8f00f180, "
-                 "the popup's number 8fc5fc64; four quarter-note clicks: the firmware's own. An x/8 meter clicks on eighth notes");
+        apply(chosen, quarters);
+        pg.ms_was = now->ms;
+        op1f_log(3, LOG_FILE, 4, "meter: version 5 runs: 10 places of the firmware, %u meters, x/8 on eighth notes (the tan knob: quarter notes), a count-in of a bar, beat one of the second metronome sound a fifth higher", (u32)METERS);
     }
-    u32 t = told;                                                   // changed runs on this thread, never inside this call
-    told = 0;
-    if (t & ((1u << OP1F_KEPT_LOADED) | (1u << OP1F_KEPT_MADE))) st.load_waits = 1;
-    if (st.load_waits && !st.keep_off) tape_loaded();
-    else if (!st.tape && !st.probed && !st.keep_off) tape_at_start();
-    int top_steps = turned[0] - st.seen[0], bottom_steps = turned[1] - st.seen[1];
-    st.seen[0] += top_steps; st.seen[1] += bottom_steps;
-    if (top_steps) st.top = clamped(st.top, top_steps, 1u, (u32)TOP_MOST);
-    if (bottom_steps > 0) st.bottom = 8;
-    if (bottom_steps < 0) st.bottom = 4;
-    int click_steps = turned_click - st.seen_click;
-    st.seen_click += click_steps;
-    if (click_steps > 0) st.eighths = 1;                            // the red knob: right eighth notes, left quarter notes
-    if (click_steps < 0) st.eighths = 0;
-    u32 r = resets;
-    if (r != st.resets_seen) { st.resets_seen = r; take(4, 4, 1); }
-    u32 w = word_now();
-    if (w != meter_word) {
-        meter_row = row_of(st.top, st.bottom);                          // one store: the tape's four places read the row at once
-        meter_word = w;                                                 // one store: the hook reads the three at once
-        st.moved_ms = now->ms;
-    }
-    if (now->ms - st.moved_ms >= (u32)REST_MS) {
-        if (w != st.said_word && st.said_changes < (u32)CHANGES_SAID_MOST) {
-            ++st.said_changes;
-            char* stop = st.line + TEXT_ROOM - 1;
-            char* p = put_meter(st.line, stop, w); *p = 0;
-            if (meter_eighths(w))
-                op1f_log(3, LOG_FILE, 12, "meter: now %s, the click on eighth notes, an accent every %u eighth note(s)", st.line, meter_p(w));
-            else
-                op1f_log(3, LOG_FILE, 4, "meter: now %s, an accent every %u beat(s)%s", st.line, meter_p(w),
-                         meter_bottom(w) == 8u && (meter_top(w) & 1u) ? " (every two bars of it on the quarter-note click)" : "");
-            if (st.said_changes == (u32)CHANGES_SAID_MOST)
-                op1f_log(3, LOG_FILE, 7, "meter: that was change line %u; later changes are not written here (the page still shows them)",
-                         (u32)CHANGES_SAID_MOST);
+    // v12: the page made at its first opening, never at the start (its picture put together from the unit's own
+    // pictures and parsed, its parts found, three texts made: about 110 ms of the unit's start, and its OS heap in a
+    // session that never opens it). The key asks; this frame makes it and shows it: the first opening takes one slow
+    // frame and shows no blank page before the meter's own.
+    if (page_wanted) {
+        page_wanted = 0;
+        if (!pg.made) {
+            make_page();
+            op1f_log(3, LOG_FILE, 6, "meter: its page made at its first opening");
         }
-        st.said_word = w;
-        tape_keep();
+        if (!op1f_page_show(&op1f_card_meter, page_doc, 0))
+            op1f_log(2, LOG_FILE, 6, "meter: the base did not show its page (shift + the metronome key again shows it)");
     }
-    u32 calls = map_calls;
-    if (calls != st.calls_seen) { st.calls_seen = calls; st.calls_ms = now->ms; }
-    u32 running = calls && now->ms - st.calls_ms < (u32)RUNNING_MS;
-    if (now->canvas) {
-        if (now->page == CARD) paint_page(now->canvas, w, running);
-        else if (now->page == 0 && now->screen == (u32)TEMPO_SCREEN) paint_tempo(now->canvas, w);
+    u32 bits = told;
+    told = 0;
+    if (bits & ((1u << OP1F_KEPT_LOADED) | (1u << OP1F_KEPT_MADE))) keeps.load_waits = last_load == (u32)OP1F_KEPT_MADE ? 2u : 1u;
+    if (keeps.load_waits) tape_loaded(keeps.load_waits == 2u);
+    // The blue knob: one meter a step of the knob, held at the list's ends.
+    int total = turned, steps = (total - st.seen) / 1024;  // a division by a constant power of two: a shift
+    if (steps != 0) {
+        st.seen += steps * 1024;
+        int to = (int)chosen + steps;
+        if (to < 0) to = 0;
+        if (to >= (int)METERS) to = (int)METERS - 1;
+        chosen = (u32)to;
     }
-    int why = quiet_popup(&st.quiet, now->popup != 0);
-    int period = ++st.countdown >= (u32)PERIOD_FRAMES;
-    if (!period && !why) return;
-    if (period) {
-        st.countdown = 0;
-        u32 s = quiet_mix(quiet_start(), w);
-        s = quiet_mix(s, map_beats);
-        s = quiet_mix(s, map_accents);
-        s = quiet_mix(s, st.kept + st.damaged + st.keep_off);
-        s = quiet_mix(s, grid_last[GRID_A] ^ grid_last[GRID_B] ^ grid_last[GRID_C] ^ grid_last[GRID_D]);
-        s = quiet_mix(s, (grid_ours[GRID_C] != 0u) | (grid_ours[GRID_D] != 0u) << 1 | (grid_calls[GRID_A] != 0u) << 2);
-        s = quiet_mix(s, countin_runs);
-        why |= quiet_period(&st.quiet, s, running);
+    if (grey_clicks != st.grey_seen) { st.grey_seen = grey_clicks; chosen = (u32)FOUR_FOUR; quarters = 0; }   // v13
+    // The tan knob (v10): in an x/8 meter, to the right eighth notes, to the left quarter notes; in x/4 nothing.
+    total = tan_turned;
+    steps = (total - st.tan_seen) / 1024;
+    if (steps != 0) {
+        st.tan_seen += steps * 1024;
+        if (METER_ROWS[chosen].den == 8u) quarters = steps < 0 ? 1u : 0u;
     }
-    if (!why) return;
-    char* stop = st.line + TEXT_ROOM - 1;
-    char* p = put_meter(st.line, stop, w); *p = 0;
-    op1f_log(3, LOG_FILE, 5, "meter: %u call(s) of the beat function through the hook, %u beat(s), %u accent(s); the meter %s, every %u; "
-             "the last beat %d at place %u; kept %u time(s), %u value(s) not this form; %u key(s), %u reset(s), %u turn(s) ignored",
-             calls, map_beats, map_accents, st.line, meter_p(w), map_last, map_pos, st.kept, st.damaged, keys, resets, ignored);
-    op1f_log(3, LOG_FILE, 9, "meter: the tape: grid setting %u; ours/calls, last answer: A %u/%u %u lines to a bar, B %u/%u %08x, C %u/%u %08x, D %u/%u %08x",
-             FW_GRID_SETTING, grid_ours[GRID_A], grid_calls[GRID_A], grid_last[GRID_A], grid_ours[GRID_B], grid_calls[GRID_B], grid_last[GRID_B],
-             grid_ours[GRID_C], grid_calls[GRID_C], grid_last[GRID_C], grid_ours[GRID_D], grid_calls[GRID_D], grid_last[GRID_D]);
-    op1f_log(3, LOG_FILE, 11, "meter: the count-in: %u step(s) seen, %u count-in(s) of ours, %u click(s) of ours told, the last of %u click(s); "
-             "the click on %s notes", countin_calls, countin_runs, countin_said_clicks, countin_clicks, meter_eighths(w) ? "eighth" : "quarter");
-    if (st.quiet.silent_before)
-        op1f_log(3, LOG_FILE, 6, "meter quiet: these lines after %u periods held (%s); %u printed, %u held", st.quiet.silent_before,
-                 quiet_why(why), st.quiet.spoken, st.quiet.skipped);
+    if (chosen != applied || quarters != applied_quarters) {
+        apply(chosen, quarters);
+        say("set to", chosen, quarters);
+    }
+    tape_keep();
+    orange_knob();
+    follow(now->ms);
+    u32 dt = now->ms - pg.ms_was;
+    pg.ms_was = now->ms;
+    if (page_doc != 0 && now->page == &op1f_card_meter) dress(now->ms, dt);
 }
