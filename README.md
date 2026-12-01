@@ -38,7 +38,7 @@ The page is the tempo screen's companion, so it opens from the tempo screen's ke
 
 ## Status
 
-Version 5 is version 4 with atticusmas's page and accent: every meter, control and tape value of version 4 is kept. It is on atticusmas's unit (OS 1.7.3, open-field base 49) and loads at every start; earlier versions of its page and accent were tried there. Off the unit:
+Version 5 is version 4 with atticusmas's page and accent: every meter, control and tape value of version 4 is kept. Its code is on atticusmas's unit as meter 13, the same code under another version number (OS 1.7.3, open-field base 50): it loads at every start with all ten places applied. Its page, its count-in and its 32 meters have not been tried by hand on the unit yet; earlier versions of the page and the accent were tried there. Off the unit:
 
 - **Blackfin simulator:** the routines, 4,669,763 checks over all 32 meters and both clicks, registers kept; the two hooks against a stand-in of the firmware's function at four tempi and three tape speeds, and every meter's count-in; the page's logic against a stand-in of the base, version 4's tape value read and written. 0 failed.
 - **Emulator** (OS 1.7.3 with open-field and 24 packs): every control above, all 32 pages, count-ins, a tape saved by version 4 (11/8 on quarter notes) opening as 11/8 and keeping both values after a change, and a 32-minute soak with the unit's timing modelled: 12,783 key and knob events through the whole list, the page opened 209 times, count-ins, no fault, nothing left out.
@@ -88,6 +88,6 @@ Copy `source/` into an open-field tree as `examples/meter/`, then:
 python -I tools/pack_build.py build3 --recipe examples/meter/recipe.json --profile examples/meter/profile.json --out out/meter.pack
 ```
 
-Built this way against open-field's main at `afed89716566089e00dffc61f24755373676d364`, it comes out byte for byte as the file here.
+Built this way against open-field's main at `ef2ab725ac3301270ccfa771cf33c3596ea8668b` (base 50) or at `afed89716566089e00dffc61f24755373676d364`, it comes out byte for byte as the file here.
 
 Unofficial; not made, endorsed or supported by Teenage Engineering. MIT licence.
