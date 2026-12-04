@@ -10,10 +10,10 @@ meter gives the unit a meter from 1/4 to 16/4 or from 1/8 to 16/8, as version 4 
 
 ## Use
 
-1. Hold **shift** and press the **metronome** key, in any mode: the page opens (version 4: shift + help; see below). The same again, or the metronome key alone, closes it. A mode key or T1..T4 leave it as they leave TE's BPM page.
+1. Hold **shift** and press the **help** key, in any mode: the page opens (as in version 4; see below). The same again, or the metronome key alone, closes it. A mode key or T1..T4 leave it as they leave TE's BPM page.
 2. Set the meter with the knobs.
 3. With the unit's metronome on, play the tape: the click and its accent follow the meter, and the page lights each beat as it sounds.
-4. For a count-in (COUNT IN on in the unit's settings, the tempo not FREE): shift + record arms the tape, play starts the count-in, one bar of the meter, and the take starts after it.
+4. For a count-in (COUNT IN on in the unit's settings, the tempo not FREE): shift + record starts the count-in by itself, one bar of the meter, and the take starts after it.
 
 | Control | What it does |
 | --- | --- |
@@ -32,16 +32,18 @@ The page is TE's BPM page put together on the unit from its own `tempo.svg` and 
 
 *Every meter's page, in the order the blue knob steps through them (an emulator running OS 1.7.3).*
 
-### Why shift + metronome
+### The key
 
-The page is the tempo screen's companion, so it opens from the tempo screen's key. Shift + help is TE's user guide, hasis's `markers` takes help and shift + help on the tape screen (where a meter is set), and hasis's TUNE page opens on shift + help elsewhere. Shift + metronome is wanted by `tuning` and slow magic's `4loop` too; the base offers a key to the packs in file order, so the first of them on a unit takes it.
+Shift + help, as in version 4. Shift + metronome is wanted by several packs (`tuning`, `4loop`), and the base gives a chord to the first pack in file order that wants it: in an emulator on 2026-12-04, with 4loop on, a page on shift + metronome could not be opened at all, and with `tuning` on, tuning's page could not. Shift + help is TE's user guide, which this pack takes; by the earlier author's account, hasis's `markers` (on the tape screen) and TUNE want it too.
 
 ## Status
 
-Version 5 is version 4 with atticusmas's page and accent: every meter, control and tape value of version 4 is kept. Its code is on atticusmas's unit as meter 13, the same code under another version number (OS 1.7.3, open-field base 50): it loads at every start with all ten places applied. Its page, its count-in and its 32 meters have not been tried by hand on the unit yet; earlier versions of the page and the accent were tried there. Off the unit:
+Version 5 is version 4 with atticusmas's page and accent: every meter, control and tape value of version 4 is kept. Its code before the changes of 2026-12-04 (below) is on atticusmas's unit as meter 13, under another version number (OS 1.7.3, open-field base 50): it loads at every start with all ten places applied. This file has not run on any unit. Its page, its count-in and its 32 meters have not been tried by hand on the unit yet; earlier versions of the page and the accent were tried there. Off the unit, the author's account of the code before those changes:
 
 - **Blackfin simulator:** the routines, 4,669,763 checks over all 32 meters and both clicks, registers kept; the two hooks against a stand-in of the firmware's function at four tempi and three tape speeds, and every meter's count-in; the page's logic against a stand-in of the base, version 4's tape value read and written. 0 failed.
 - **Emulator** (OS 1.7.3 with open-field and 24 packs): every control above, all 32 pages, count-ins, a tape saved by version 4 (11/8 on quarter notes) opening as 11/8 and keeping both values after a change, and a 32-minute soak with the unit's timing modelled: 12,783 key and knob events through the whole list, the page opened 209 times, count-ins, no fault, nothing left out.
+
+Since then: the key, the grid tables' layout in the file and their values before the pack's first frame, and this guide's count-in step (2026-12-04). This file in an emulator the same day (OS 1.7.3, open-field base 51): the page and its controls on shift + help, the clicks, accents and count-ins in the audio, the tape's grid, jumps and kept values (the pictures equal to those of the code before the changes), and the pack beside 22 others. Not on a unit.
 
 A test on a computer is not a try on a unit.
 
@@ -56,6 +58,7 @@ It needs the open-field base and no other pack. To remove it, delete `meter.pack
 ## Limits
 
 - OS 1.7.3 only. Each of the ten places has a checksum; on any other firmware a checksum fails and open-field leaves the whole pack out.
+- The tape grid's two tables hold bars only until the pack's first frame, then the meter's values. If the base does not serve the pack's card (more cards on the unit than the base serves: 128 with loader N2 and base 42 or later, 32 before), the page cannot open and the grid stays bars only at every setting, in 4/4 too: remove the pack.
 - The meter is kept with the tape twice: in version 4's member `meter`, read first, and in `meter_sig`, the member of atticusmas's earlier pack. So a tape of version 4 opens here, and version 4 reads a tape this version saved.
 - The unit's tempo stays in quarter notes: 6/8 at tempo 120 clicks 240 eighth notes a minute. Turn the tan knob left for quarter notes.
 - An odd x/8 meter on quarter notes is accented every two bars.
@@ -66,7 +69,7 @@ It needs the open-field base and no other pack. To remove it, delete `meter.pack
 
 | File | What |
 | --- | --- |
-| `meter.pack` | The pack, version 5: 54,129 bytes, SHA-256 `4e0294b919b84fa92634436a9c151ed8f2f6a9b9bd7ae4ce34d8358aeef2e82f` |
+| `meter.pack` | The pack, version 5: 54,097 bytes, SHA-256 `71626980775ae2b353a5755e669679fa4a233edd326806acc398c4d74cf7d111` |
 | `source/recipe.json` | Its name, version, sources and picture |
 | `source/profile.json` | Its ten places in the firmware: addresses, lengths and checksums. No byte of the firmware |
 | `source/meter_table.s` | Its table of changes, made from `profile.json` by open-field's `tools/table_build.py` |
@@ -88,6 +91,6 @@ Copy `source/` into an open-field tree as `examples/meter/`, then:
 python -I tools/pack_build.py build3 --recipe examples/meter/recipe.json --profile examples/meter/profile.json --out out/meter.pack
 ```
 
-Built this way against open-field's main at `ef2ab725ac3301270ccfa771cf33c3596ea8668b` (base 50) or at `afed89716566089e00dffc61f24755373676d364`, it comes out byte for byte as the file here.
+Built this way against open-field's main at `45d6cb36e6db957d1e26852d5fd0cead998a23da` (base 51), `ef2ab725ac3301270ccfa771cf33c3596ea8668b` (base 50) or at `afed89716566089e00dffc61f24755373676d364`, it comes out byte for byte as the file here.
 
 Unofficial; not made, endorsed or supported by Teenage Engineering. MIT licence.

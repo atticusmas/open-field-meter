@@ -1,9 +1,9 @@
 // meter: a time signature for each tape on the OP-1 Field (OS 1.7.3), a pack of level 7 with a table of changes.
 //
-// What the owner meets: shift and the metronome key open meter's page, in any mode. The blue knob steps through the 32
+// What the owner meets: shift and the help key open meter's page, in any mode. The blue knob steps through the 32
 // meters of hooligan333's meter 4 (v13): 1/4 to 16/4, then 1/8 to 16/8; in an x/8 meter the tan knob sets the click:
 // to the right on eighth notes (as it starts), to the left on quarter notes (v10); a press of the grey knob is 4/4
-// again (v13, meter 4's third knob). Shift and the metronome key again, or the metronome key alone, close it. The meter
+// again (v13, meter 4's third knob). Shift and the help key again, or the metronome key alone, close it. The meter
 // and the click are kept with the tape, twice (v13): as meter 4 keeps it (the member `meter`) and as v12 did (the member
 // `meter_sig`), so a tape of either reads here and each reads what this writes; a new tape is 4/4. The page is a picture of the
 // pack's (meter-page.svg, made by scripts/meter_face.py): the time signature large, the click in the ochre box (where
@@ -57,7 +57,7 @@ volatile u32 op1f_meter_fw_at[3] OP1F_NAMED("op1f_meter_fw_at") = { 0x11905a18u,
 }
 
 // The words the routines and the firmware read. Initialised data, so they are 4/4 from the first instruction on, before
-// any frame. The two tables are reached through the loads the loader writes at G2 and S2, so they lie in the pack's
+// any frame (but for the two tables, below). The two tables are reached through the loads the loader writes at G2 and S2, so they lie in the pack's
 // body (not its zeroed data), where a load entry's target must be.
 // The count-in's record as the metronome reads it (place C3 points its load here): +0 running, +0xc the beats left,
 // whose lowest two bits 0 make the accent, +0x10 a click in this block. A copy of the firmware's record, or ours.
@@ -69,13 +69,18 @@ extern "C" {
 volatile u32 op1f_meter_words[8] OP1F_NAMED("op1f_meter_words") = {0x43700000u, 4u, 4u, 0u, 0u, 0u, 0u, 0u};
 volatile MeterCountIn op1f_meter_countin_record OP1F_NAMED("op1f_meter_countin_record") = { 0, 0, 0, 0, 0u, 0, -1, 0, 0, 0, 0 };
 volatile u32 op1f_meter_popup OP1F_NAMED("op1f_meter_popup") = POPUP_FIRMWARE;
-volatile u32 op1f_meter_grid[4] OP1F_NAMED("op1f_meter_grid") = {0x3f800000u, 0x40000000u, 0x40800000u, 0x41000000u};
-volatile u32 op1f_meter_step[4] OP1F_NAMED("op1f_meter_step") = {0x3f800000u, 0x40000000u, 0x40800000u, 0x41000000u};
+// The two tables start as "bars only" (1.0 at every level), not 4/4's 1, 2, 4, 8: four floats side by side that equal
+// the firmware's own bytes would make tools/publish_check.py --strict refuse the file (rule `bytes`). They stand only
+// until the first frame, whose apply() writes the meter's; never 0, since the firmware divides by them. On a unit
+// whose base does not serve this pack's card (more cards than it serves) no frame comes and they stand for good:
+// the grid is then bars only at every setting, in 4/4 too.
+volatile u32 op1f_meter_grid[4] OP1F_NAMED("op1f_meter_grid") = {0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u};
+volatile u32 op1f_meter_step[4] OP1F_NAMED("op1f_meter_step") = {0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u};
 // Offered to any pack: the meter now, its numerator times 256 plus its denominator (4/4: 1028).
 volatile u32 op1f_meter_signature OP1F_NAMED("op1f_meter_signature") = (4u << 8) | 4u;
 }
 
-enum { FRAME_LEVEL_4 = 40, INPUT_LEVEL_2 = 36, KEY_METRONOME = 1, KEY_SYNTH = 2, KEY_MIXER = 5, KEY_T1 = 6, KEY_T4 = 9, KNOBS = 4, PRESS0 = 61, CLICK0 = 54,
+enum { FRAME_LEVEL_4 = 40, INPUT_LEVEL_2 = 36, KEY_HELP = 0, KEY_METRONOME = 1, KEY_SYNTH = 2, KEY_MIXER = 5, KEY_T1 = 6, KEY_T4 = 9, KNOBS = 4, PRESS0 = 61, CLICK0 = 54,
        TAN = 1, GREY = 2, ORANGE = 3 };
 
 // ---------------------------------------------------------------- the BPM page's own steps (OS 1.7.3)
@@ -152,8 +157,8 @@ static void apply(u32 index, u32 quarters) {
     const MeterRow& row = METER_ROWS[index];
     const u32 eighths = on_eighths(index, quarters);
     for (u32 k = 0; k < 4u; ++k) {
-        op1f_meter_grid[k] = row.grid[k];
-        op1f_meter_step[k] = row.step[k];
+        op1f_meter_grid[k] = row.gs[2u * k];                // the row holds grid and step interleaved (meter_data.h)
+        op1f_meter_step[k] = row.gs[2u * k + 1u];
     }
     op1f_meter_words[0] = row.bar_bits;
     op1f_meter_words[4] = 0u;                              // quarter notes first, so the hook never answers eighths with
@@ -488,7 +493,7 @@ static volatile u32 keys;
 extern "C" int meter_input(const Op1fInput* e) OP1F_NAMED("meter_input");
 extern "C" int meter_input(const Op1fInput* e) {
     if (e->bytes < (u32)INPUT_LEVEL_2) return 0;
-    if (e->what == (u32)OP1F_DOWN_SHIFT && e->key == (u32)KEY_METRONOME) {     // the way in and out, in any mode
+    if (e->what == (u32)OP1F_DOWN_SHIFT && e->key == (u32)KEY_HELP) {          // shift + help: the way in and out, in any mode
         keys = keys + 1u;
         if (e->mine) op1f_page_close(&op1f_card_meter);
         else if (page_made) op1f_page_show(&op1f_card_meter, page_doc, 0);    // its own picture
@@ -801,7 +806,7 @@ extern "C" void meter_frame(const Op1fFrame* now) {
             op1f_log(3, LOG_FILE, 6, "meter: its page made at its first opening");
         }
         if (!op1f_page_show(&op1f_card_meter, page_doc, 0))
-            op1f_log(2, LOG_FILE, 6, "meter: the base did not show its page (shift + the metronome key again shows it)");
+            op1f_log(2, LOG_FILE, 6, "meter: the base did not show its page (shift + the help key again shows it)");
     }
     u32 bits = told;
     told = 0;

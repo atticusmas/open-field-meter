@@ -2,11 +2,11 @@
 
 meter is an [open-field](https://github.com/LaP0573/open-field) pack that gives the OP-1 Field a time signature for each tape: 1/4 to 16/4 and 1/8 to 16/8. You choose it on the pack's page, and it is kept with the tape.
 
-This guide is for `meter.pack` version 5 (54,129 bytes, SHA-256 `4e0294b919b84fa92634436a9c151ed8f2f6a9b9bd7ae4ce34d8358aeef2e82f`). It is for OS 1.7.3 only.
+This guide is for `meter.pack` version 5 (54,097 bytes, SHA-256 `71626980775ae2b353a5755e669679fa4a233edd326806acc398c4d74cf7d111`). It is for OS 1.7.3 only.
 
 ## The page
 
-Hold **shift** and press the **metronome** key, in any mode, to open it; again, or the metronome key alone, to close it. A mode key (synth, drum, tape, mixer) leaves it for that mode's screen, and T1..T4 for their page, as from TE's BPM page. Tap tempo is unchanged: the pack never takes the plain metronome key.
+Hold **shift** and press the **help** key, in any mode, to open it; again, or the metronome key alone, to close it. A mode key (synth, drum, tape, mixer) leaves it for that mode's screen, and T1..T4 for their page, as from TE's BPM page. Tap tempo is unchanged: the pack never takes the plain metronome key.
 
 - **Blue knob:** the meter, 1/4 to 16/4, then 1/8 to 16/8.
 - **Press the grey knob:** back to 4/4.
@@ -36,11 +36,11 @@ The page is TE's BPM page, put together on the unit each time it is made, from t
 | Count-in | One bar of this meter: its quarter notes in x/4 and in an even x/8 on quarter notes, its eighth notes in an x/8 on eighth notes and in an odd x/8 on either. Its accent is on its **last** click, as the firmware has it |
 | The count-in's popup | Counts 1 to the clicks of the bar |
 
-**In 4/4 the unit is the stock firmware, but for the second sound's accent.** The simulator checks confirm each routine answers what the firmware's own instructions do, and that the second sound's other beats are exactly stock. The beat hook hands the firmware's answer back as it came; the count-in hook leaves the firmware's record alone and the metronome reads an exact copy of it; the popup reads the firmware's own number.
+**In 4/4 the unit is the stock firmware, but for the second sound's accent.** The simulator checks confirm each routine answers what the firmware's own instructions do, and that the second sound's other beats are exactly stock. The beat hook hands the firmware's answer back as it came; the count-in hook leaves the firmware's record alone and the metronome reads an exact copy of it; the popup reads the firmware's own number. One exception: the tape grid's two tables hold bars only until the pack's first frame after a start, and then 4/4's values. In an emulator the tape screen came up at its bars-only setting at every start, where the two agree, and every grid setting in 4/4 gave the stock picture. If the base does not serve the pack's card (see Risks), no frame comes and the grid stays bars only.
 
 ### The count-in
 
-With TE's COUNT IN on and the tempo not in FREE: shift + record arms the tape and waits; play (or a note from MIDI) starts the count-in, one bar of the meter, and the take starts after it.
+With TE's COUNT IN on and the tempo not in FREE: shift + record starts the count-in by itself, one bar of the meter, and the take starts after it.
 
 ![The count-in on the tape screen](../media/count-in-with-deck.png)
 
@@ -67,4 +67,5 @@ A fifth rather than an octave: with whole samples, the fifth is never more than 
 - The routines and the hooks call nothing of the firmware's, divide nothing and set up no hardware loop.
 - The page calls the firmware's own functions at their OS 1.7.3 addresses, from the frame function only, as the BPM page calls them from its own drawing.
 - The pack keeps the meter in each tape's file twice: version 4's member `meter` (`bottom`, `click`, `top`, `version`), read first, and `meter_sig` (`click`, `den`, `num`, `version`), the member of atticusmas's earlier pack. A tape of either opens here, and both read what this version writes. The stock firmware ignores them.
+- The base serves a limited number of cards (128 with loader N2 and base 42 or later, 32 before; the first packs in file order get them). A unit with more leaves this pack's card unserved: its ten places are still applied, but its page cannot open, a tape's kept meter is not applied, and the tape's grid shows bars only at every setting. Remove the pack there.
 - If the unit misbehaves, hold help while switching on (no pack loads), then delete `meter.pack` in disk mode.
