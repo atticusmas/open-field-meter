@@ -584,12 +584,11 @@ static void* node_n(const char* pre, u32 a, const char* sep = 0, u32 b = 0) {   
 // at that placeholder's middle and top, at its height (level 4).
 static void centred(const char* part, const char* text, int width) { op1f_text_set(page_doc, part, text, width, OP1F_CENTRE); }
 
-static void make_page() {
+static void make_page() {                                 // tried once; page_made only once the page is whole
     pg.made = 1;
-    page_made = 1;
     page_doc = op1f_picture(&op1f_card_meter, "meter-page.svg");
     if (page_doc == 0) {
-        op1f_log(2, LOG_FILE, 6, "meter: its page's picture could not be made: the page is the base's blank one");
+        op1f_log(2, LOG_FILE, 6, "meter: its page's picture could not be made: no page is shown");
         return;
     }
     for (u32 i = 0; i < (u32)METERS; ++i) {               // a figure for each numerator the list has
@@ -622,6 +621,8 @@ static void make_page() {
     pg.lit_was = 0xffffffffu;
     pg.step_was = 0xffffffffu;
     pg.level_was = -1;
+    __asm__ __volatile__("" ::: "memory");                 // page_doc and the parts stored before page_made says so
+    page_made = 1;
 }
 
 // n / d and n mod d for n below d x 2^21, by restoring subtraction (no division).
@@ -662,7 +663,8 @@ static void swing(u32 dt) {
         fw.guard_done((void*)fw.guard);
     }
     u32 x = fw.fadd(fw.phase(), F_HALF);
-    while (ordered(F_ONE) < ordered(x) && (int)((x & 0x7fffffffu) - F_NAN) < 0) x = fw.fsub(x, F_ONE);
+    for (u32 k = 0; k < 2u && ordered(F_ONE) < ordered(x) && (int)((x & 0x7fffffffu) - F_NAN) < 0; ++k) x = fw.fsub(x, F_ONE);
+    if (ordered(F_ONE) < ordered(x) || (int)((x & 0x7fffffffu) - F_NAN) >= 0) return;   // not a phase: nothing drawn
     u32 mode = *fw.tape;
     if (mode == 1u || mode == 2u) {
         u32 last = *fw.last, ax = x & 0x7fffffffu, al = last & 0x7fffffffu;
@@ -742,6 +744,7 @@ static void dress(u32 ms, u32 dt) {
             if (beat.gap != 0u && ms - beat.ms >= (beat.gap >> 1)) e += 1u;
         }
         u32 pos = 0, bar = divmod(e, row.num, &pos);
+        if (pos >= row.num) pos = row.num - 1u;            // e past divmod's range: still a dot of this row
         lit = ((u32)MT_LAYOUT[chosen] << 8) | pos;
         if (e != pg.step_was) {                            // a new step: beat one flashes the panel's edge, until the next
             pg.flash_until = pos == 0u ? ms + 120u : ms;  // step or for 120 ms
@@ -770,6 +773,7 @@ static void dress(u32 ms, u32 dt) {
 static void orange_knob() {
     if (orange_out == orange_in && orange_clicks == st_clicks) return;
     void* controller = fw.controller();
+    if (controller == 0) { orange_out = orange_in; st_clicks = orange_clicks; return; }   // none: the turns dropped
     while (orange_out != orange_in) {
         u32 at = orange_out;
         fw.knob(controller, ORANGE, orange[at & (u32)(TURNS - 1)]);
@@ -793,7 +797,7 @@ extern "C" void meter_frame(const Op1fFrame* now) {
         st.started = 1;
         apply(chosen, quarters);
         pg.ms_was = now->ms;
-        op1f_log(3, LOG_FILE, 4, "meter: version 5 runs: 10 places of the firmware, %u meters, x/8 on eighth notes (the tan knob: quarter notes), a count-in of a bar, beat one of the second metronome sound a fifth higher", (u32)METERS);
+        op1f_log(3, LOG_FILE, 4, "meter: version 6 runs: 10 places of the firmware, %u meters, x/8 on eighth notes (the tan knob: quarter notes), a count-in of a bar, beat one of the second metronome sound a fifth higher", (u32)METERS);
     }
     // v12: the page made at its first opening, never at the start (its picture put together from the unit's own
     // pictures and parsed, its parts found, three texts made: about 110 ms of the unit's start, and its OS heap in a
@@ -803,9 +807,9 @@ extern "C" void meter_frame(const Op1fFrame* now) {
         page_wanted = 0;
         if (!pg.made) {
             make_page();
-            op1f_log(3, LOG_FILE, 6, "meter: its page made at its first opening");
+            if (page_doc != 0) op1f_log(3, LOG_FILE, 6, "meter: its page made at its first opening");
         }
-        if (!op1f_page_show(&op1f_card_meter, page_doc, 0))
+        if (page_doc != 0 && now->page != &op1f_card_meter && !op1f_page_show(&op1f_card_meter, page_doc, 0))
             op1f_log(2, LOG_FILE, 6, "meter: the base did not show its page (shift + the help key again shows it)");
     }
     u32 bits = told;

@@ -2,7 +2,7 @@
 
 meter is an [open-field](https://github.com/LaP0573/open-field) pack that gives the OP-1 Field a time signature for each tape: 1/4 to 16/4 and 1/8 to 16/8. You choose it on the pack's page, and it is kept with the tape.
 
-This guide is for `meter.pack` version 5 (54,097 bytes, SHA-256 `71626980775ae2b353a5755e669679fa4a233edd326806acc398c4d74cf7d111`). It is for OS 1.7.3 only.
+This guide is for `meter.pack` version 6 (54,193 bytes, SHA-256 `460dd61483ebd332c4520dcc90c471c92bc7e4f22cd508807b9210bafd16318c`). It is for OS 1.7.3 only.
 
 ## The page
 
@@ -19,7 +19,7 @@ The page is TE's BPM page, put together on the unit each time it is made, from t
 - Middle: TAPE in the link where the BPM page has LINK; TE's big metronome; the click's note in the ochre box.
 - Right: the bar's beats as dots (two rows from 10), beat one red, x/8 meters grouped in threes where they divide so; the beats and the note in the places of CMS and IPS.
 - While the tape plays, each beat's dot lights as it sounds, BAR and BEAT count, and on beat one the left panel's edge flashes red. Both metronomes' arms swing as the BPM page's do.
-- On a unit whose two pictures are not OS 1.7.3's own, no page is made: the log says why, and the meter keeps working.
+- On a unit whose two pictures are not OS 1.7.3's own (by length and CRC-32), no page is made or shown, and the log says so once. The meter then cannot be changed on that unit, and shift + help is still taken there, so TE's user guide does not open. A tape's kept meter still applies, and the click, the count-in and the grid follow it.
 
 ![15/8 on eighth notes](../media/page-15-8-eighths.png)
 
@@ -28,7 +28,7 @@ The page is TE's BPM page, put together on the unit each time it is made, from t
 | What | How |
 | --- | --- |
 | The tape screen's grid | Bar lines fall on this meter's bars. The ticks between follow the grid level: bar, groups, beats, half-beats (6/8: bar, dotted quarters, eighths, sixteenths) |
-| The grid's step | Previous/next bar (MIDI CC 82/83, and the keys) and the snap of lift and drop step by this meter's bar |
+| The grid's step | Previous/next bar (MIDI CC 82/83, and the keys) and the snap of lift and drop step by one grid line of this meter: a bar at a setting that shows bars only |
 | Next clip edge or bar line | The bar it falls back to is this meter's |
 | The metronome's click | Quarter notes in x/4. Eighth notes in x/8: one more click half a beat after each quarter note, on the tape's own positions. On quarter notes with the tan knob to the left |
 | Metronome accent while the tape runs | The first click of each bar, every bar, 7/8 too. On quarter notes the odd-eighth meters (5/8, 7/8, 9/8, 11/8, 13/8, 15/8) end mid-quarter, so the accent falls every **other** bar |
@@ -63,9 +63,13 @@ A fifth rather than an octave: with whole samples, the fifth is never more than 
 ## Risks and the way out
 
 - It changes **10 places** of the firmware. Five run on the audio thread: the accent, the second sound's pitch, the beat hook, the count-in hook and the load of the count-in's record. The count-in popup's number runs on the display thread.
-- Two places are hooks with a trampoline, as in version 4: the first instructions of the metronome's beat function and of the count-in's step function run from a room of the pack's, and the pack's function runs behind them. Every register goes back as the firmware's function left it.
-- The routines and the hooks call nothing of the firmware's, divide nothing and set up no hardware loop.
-- The page calls the firmware's own functions at their OS 1.7.3 addresses, from the frame function only, as the BPM page calls them from its own drawing.
+- Two places are hooks with a trampoline, both from version 4 (which had seven such places): the first instructions of the metronome's beat function and of the count-in's step function run from a room of the pack's, and the pack's function runs behind them. Every register but R0 at the beat hook, which carries the pack's answer, goes back as the firmware's function left it.
+- The routines call nothing of the firmware's. Each hook runs the firmware's own function once, from its room, and then the pack's. None divides or sets up a hardware loop.
+- Off the page, the audio routines write two of the firmware's words: the metronome's phase, put back after an eighth note between two quarters, and the count-in's length, set to the meter's clicks while no count-in runs (left alone at four quarter-note clicks).
+- The page calls 17 functions at their OS 1.7.3 addresses, from the frame function, on the display thread. 11 are the firmware's: the metronome's place in its beat; four for the tempo page's slewed arm angle (set, step, read, start); the two halves of a guard for a value made at its first use; a turn matrix; the tempo page's controller and its knob and key handlers. 6 are float steps of the processor's boot ROM: add, subtract, multiply, divide, sine, and to a whole number.
+- It steps the tempo page's own arm and writes its state: the way it swings and the phase it was last drawn at, and it makes the arm's value if the tempo page has not. It reads three more firmware words: the tape's mode, the metronome's sound and its level.
+- The orange knob hands its turns and presses to the tempo page's knob and key handlers from the display thread. The firmware calls them from the key thread. This is the least sure part.
+- Nothing checks those addresses themselves. The ten places' checksums leave the whole pack out on another firmware, and the page is made only when the unit's `tempo.svg` and `op_font_34.svg` have OS 1.7.3's length and CRC-32; without the page none of the 17 is called. That the addresses hold what is said rests on the author's reading. An emulator running OS 1.7.3 went through them.
 - The pack keeps the meter in each tape's file twice: version 4's member `meter` (`bottom`, `click`, `top`, `version`), read first, and `meter_sig` (`click`, `den`, `num`, `version`), the member of atticusmas's earlier pack. A tape of either opens here, and both read what this version writes. The stock firmware ignores them.
 - The base serves a limited number of cards (128 with loader N2 and base 42 or later, 32 before; the first packs in file order get them). A unit with more leaves this pack's card unserved: its ten places are still applied, but its page cannot open, a tape's kept meter is not applied, and the tape's grid shows bars only at every setting. Remove the pack there.
 - If the unit misbehaves, hold help while switching on (no pack loads), then delete `meter.pack` in disk mode.

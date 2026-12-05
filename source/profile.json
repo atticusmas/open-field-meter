@@ -5,7 +5,7 @@
  "firmware_version": "1.7.3+0",
  "cpu": "bf703",
  "about": [
-  "The ten places where the pack `meter` (version 10) changes OS 1.7.3+0 of the OP-1 Field. No byte of the firmware is in this file.",
+  "The ten places where the pack `meter` (version 6) changes OS 1.7.3+0 of the OP-1 Field. No byte of the firmware is in this file.",
   "What stands at each place and why the registers its routine changes are free: the author's notes, kept outside this repository. Sums from tools/place_sum.py on the author's own copy of OS 1.7.3+0 (sha256 d134eb1a...). The places H1, C2, C3 and C4 are hooligan333's meter 4's (github.com/hooligan333/open-field-meter, MIT), the sums recomputed here."
  ],
  "stock_sha256": "d134eb1ac7ad88e8370d988329cd5d7419f016005b1d269034f9cf7166fad0ec",
@@ -95,7 +95,7 @@
      "address": "0x8fc83386",
      "form": "call",
      "target": "op1f_meter_bar_seconds",
-     "does": "Loads this meter's bar seconds into R0 instead (30 x the eighths in a bar). Keeps R1."
+     "does": "Loads this meter's bar seconds into R0 instead (30 x the eighths in a bar). Changes P0; keeps R1."
     },
     {
      "address": "0x8fc8333e",
@@ -113,13 +113,13 @@
      "address": "0x8c0c2c9a",
      "form": "call",
      "target": "op1f_meter_bar_seconds",
-     "does": "Loads this meter's bar seconds into R0 instead, as at G1. Keeps R1."
+     "does": "Loads this meter's bar seconds into R0 instead, as at G1. Changes P0; keeps R1."
     },
     {
      "address": "0x8f00f20c",
      "form": "call",
      "target": "op1f_meter_accent",
-     "does": "Answers R0 = 1 when the click's number modulo this meter's clicks in a bar is 1, else 0, with CC set so the code behind keeps it; after an eighth note between two quarters it puts the metronome's phase back. Keeps R1."
+     "does": "Answers R0 = 1 when the click's number modulo this meter's clicks in a bar is 1, else 0, with CC set so the code behind keeps it; after an eighth note between two quarters it puts the metronome's phase back, and it writes the click's number into the pack's own words. Changes R0, R2, R3, P0, CC and the arithmetic flags; keeps R1, and R4 on the stack."
     },
     {
      "address": "0x8f00ef54",
@@ -147,7 +147,7 @@
      "address": "0x8f00ed4c",
      "form": "call",
      "target": "op1f_meter_click_pitch",
-     "does": "R1 = the firmware's value, so the other beats are stock. On beat one (the accent flag's byte not 0) R1 makes the half-period the whole number nearest two thirds of it, a fifth up, and R0.H the coefficient times 3 / 2, so the level stays. Keeps R0.L and every register but R1 and R2."
+     "does": "R1 = the firmware's value, so the other beats are stock. On beat one (the accent flag's byte not 0) R1 makes the half-period the whole number nearest two thirds of it, a fifth up, and R0.H the coefficient times 3 / 2, so the level stays. Changes R1, R2, CC and the arithmetic flags, and on beat one R0.H (stored by the code behind); keeps R0.L and every other register, P0 on the stack."
     },
     {
      "address": "0x8fc5fc64",

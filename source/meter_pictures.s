@@ -9,7 +9,7 @@
 .global op1f_art_meter
 .type op1f_art_meter, STT_OBJECT
 op1f_art_meter:
-    .long 0x31545241, 1, 36237, 5
+    .long 0x31545241, 1, 36237, 6
     .ascii "meter"
     .fill 11, 1, 0
 .global op1f_art_meter_path

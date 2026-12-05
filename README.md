@@ -6,7 +6,7 @@ An [open-field](https://github.com/LaP0573/open-field) pack for the OP-1 Field o
 
 *The unit's screen in an emulator running OS 1.7.3: meter's page at 5/8 while the tape plays, beat one's red edge lit.*
 
-meter gives the unit a meter from 1/4 to 16/4 or from 1/8 to 16/8, as version 4 did. You choose it on the pack's page, and it is kept with the tape. The metronome accents the first click of each bar, an x/8 meter clicks on eighth notes, the count-in is one bar of the meter, and the tape's bar lines, grid lines, snap and jump keys go by the meter. The metronome's second sound plays beat one a fifth higher. At 4/4 the pack hands every decision back to the firmware but that accent. It changes ten places of the firmware: `source/profile.json` lists them as addresses, lengths and checksums, and holds no byte of the firmware.
+meter gives the unit a meter from 1/4 to 16/4 or from 1/8 to 16/8, as version 4 did. You choose it on the pack's page, and it is kept with the tape. The metronome accents the first click of each bar, an x/8 meter clicks on eighth notes, the count-in is one bar of the meter, and the tape's bar lines, grid lines, snap and jump keys go by the meter. The metronome's second sound plays beat one a fifth higher. At 4/4 the unit behaves as the stock firmware but for that accent, and for the tape grid, which shows bars only until the pack's first frame after a start. It changes ten places of the firmware: `source/profile.json` lists them as addresses, lengths and checksums, and holds no byte of the firmware.
 
 ## Use
 
@@ -34,26 +34,36 @@ The page is TE's BPM page put together on the unit from its own `tempo.svg` and 
 
 ### The key
 
-Shift + help, as in version 4. Shift + metronome is wanted by several packs (`tuning`, `4loop`), and the base gives a chord to the first pack in file order that wants it: in an emulator on 2026-12-04, with 4loop on, a page on shift + metronome could not be opened at all, and with `tuning` on, tuning's page could not. Shift + help is TE's user guide, which this pack takes; by the earlier author's account, hasis's `markers` (on the tape screen) and TUNE want it too.
+Shift + help, as in version 4. Shift + metronome is wanted by several packs (`tuning`, `4loop`), and the base gives a chord to the first pack in file order that wants it: in an emulator on 2026-12-04, with 4loop on, a page on shift + metronome could not be opened at all, and with `tuning` on, tuning's page could not. Shift + help is TE's user guide, which this pack takes; by the earlier author's account, hasis's `markers` (on the tape screen) and TUNE want it too. By the same rule, beside `markers.pack` (before `meter.pack` in file order) meter's page cannot open where markers takes the chord (by that account, on the tape screen), and beside `tune.pack` (after it) TUNE's page cannot open, since meter takes the chord in every mode. Neither pair was tried.
 
 ## Status
 
-Version 5 is version 4 with atticusmas's page and accent: every meter, control and tape value of version 4 is kept. Its code before the changes of 2026-12-04 (below) is on atticusmas's unit as meter 13, under another version number (OS 1.7.3, open-field base 50): it loads at every start with all ten places applied. This file has not run on any unit. Its page, its count-in and its 32 meters have not been tried by hand on the unit yet; earlier versions of the page and the accent were tried there. Off the unit, the author's account of the code before those changes:
+This file is version 6. Version 5 was the number of two earlier files of this pull request; neither was merged or released. It is version 4 with atticusmas's page and accent: version 4's 32 meters and its value kept with the tape are kept, but the knobs and a few other things changed (see "Changed from version 4"). Its code before the changes of 2026-12-04 (below) is on atticusmas's unit as meter 13, under another version number (OS 1.7.3, open-field base 50): it loads at every start with all ten places applied. This file has not run on any unit. Its page, its count-in and its 32 meters have not been tried by hand on the unit yet; earlier versions of the page and the accent were tried there. Off the unit, the author's account of the code before those changes:
 
 - **Blackfin simulator:** the routines, 4,669,763 checks over all 32 meters and both clicks, registers kept; the two hooks against a stand-in of the firmware's function at four tempi and three tape speeds, and every meter's count-in; the page's logic against a stand-in of the base, version 4's tape value read and written. 0 failed.
 - **Emulator** (OS 1.7.3 with open-field and 24 packs): every control above, all 32 pages, count-ins, a tape saved by version 4 (11/8 on quarter notes) opening as 11/8 and keeping both values after a change, and a 32-minute soak with the unit's timing modelled: 12,783 key and knob events through the whole list, the page opened 209 times, count-ins, no fault, nothing left out.
 
-Since then: the key, the grid tables' layout in the file and their values before the pack's first frame, and this guide's count-in step (2026-12-04). This file in an emulator the same day (OS 1.7.3, open-field base 51): the page and its controls on shift + help, the clicks, accents and count-ins in the audio, the tape's grid, jumps and kept values (the pictures equal to those of the code before the changes), and the pack beside 22 others. Not on a unit.
+Since then, in the second file numbered 5 (2026-12-04): the key, the grid tables' layout in the file and their values before the pack's first frame, and the guide's count-in step. That file ran in an emulator the same day (OS 1.7.3, open-field base 51): the page and its controls on shift + help, the clicks, accents and count-ins in the audio, the tape's grid, jumps and kept values (the pictures equal to those of the code before the changes), and the pack beside 22 others.
+
+Changes for version 6 (2026-12-04): four guards on the page (no page, and so no orange knob, where the page's picture cannot be made, and no second show from the frame once the page is shown; a bound on the arms' loop; nothing handed on when the tempo page's controller is missing; the lit dot kept within its row), the version number, four of the profile's `does` texts, and this guide. This file ran in an emulator the same day (OS 1.7.3, open-field base 51): the page and its controls, the clicks, accents and count-ins, the tape's grid, jumps and loop, the pack beside 22 others, and a start with a changed `tempo.svg` (no page shows and the unit runs on). It has not run on a unit.
 
 A test on a computer is not a try on a unit.
 
+## Changed from version 4
+
+- **The knobs.** The blue knob now steps one list of 32 meters (was: the top number). The second (tan) knob is now the click of an x/8 meter (was: the bottom number). The fourth (orange) knob is now the unit's own metronome level and, pressed, its sound: settings of the unit, the same as on TE's BPM page, not of the pack (was: the click of an x/8 meter). The third (grey) knob's press is still 4/4.
+- **The tempo screen** no longer shows the meter.
+- **The log lines** are now `meter: set to 3/4` and the like (was: `meter: now 3/4, an accent every 3 beat(s)`, and counts from time to time). Its lines about the meter and the tape, two error lines included, stop after 24 a session.
+- **The tape grid** differs at some settings. In x/4 (1/4, 2/4 and 4/4 unchanged), setting 2 shows the meter's groups (8/4: two lines a bar), or bars only in 3/4, 5/4, 7/4, 11/4 and 13/4 (was: a line every beat, or every two beats). In x/8, setting 3 shows eighths (was: quarters in an even x/8) and setting 4 sixteenths (was: eighths); setting 2 shows bars only in 5/8, 7/8, 11/8 and 13/8 (was: eighths), and twice version 4's lines in 4/8, 8/8 and 16/8. 8/8 is no longer drawn as 4/4.
+- **The count-in of an odd x/8 on quarter notes** is now a bar of eighth notes (was: quarter notes, 7 in 7/8).
+
 ## Install
 
-Tick it on open-field's install page once it is listed there, or copy `meter.pack` into the unit's `user/pk` folder in disk mode and restart.
+Tick it on open-field's install page once it is listed there, or copy `meter.pack` into the unit's `packs` folder in disk mode and restart.
 
 If the unit does not start with it, hold the **help** key while switching on: it then starts with no packs, and you can delete the file in disk mode.
 
-It needs the open-field base and no other pack. To remove it, delete `meter.pack` and restart: the unit ignores the meter kept in a tape.
+It needs the open-field base and no other pack. The code before version 6 ran in an emulator on base 51, and by the author's account on a unit with base 50. To remove it, delete `meter.pack` and restart: the unit ignores the meter kept in a tape.
 
 ## Limits
 
@@ -69,7 +79,7 @@ It needs the open-field base and no other pack. To remove it, delete `meter.pack
 
 | File | What |
 | --- | --- |
-| `meter.pack` | The pack, version 5: 54,097 bytes, SHA-256 `71626980775ae2b353a5755e669679fa4a233edd326806acc398c4d74cf7d111` |
+| `meter.pack` | The pack, version 6: 54,193 bytes, SHA-256 `460dd61483ebd332c4520dcc90c471c92bc7e4f22cd508807b9210bafd16318c` |
 | `source/recipe.json` | Its name, version, sources and picture |
 | `source/profile.json` | Its ten places in the firmware: addresses, lengths and checksums. No byte of the firmware |
 | `source/meter_table.s` | Its table of changes, made from `profile.json` by open-field's `tools/table_build.py` |
@@ -80,7 +90,7 @@ It needs the open-field base and no other pack. To remove it, delete `meter.pack
 | `source/meter-page.svg.make`, `source/meter_face.h` | The page's picture instructions, and the places of its parts |
 | `source/meter_card.s`, `source/meter_pictures.s` | Made from `recipe.json` by open-field's `tools/pack_build.py`: the card and the directory of pictures |
 | `docs/meter.md` | The full guide |
-| `media/` | Screens of the unit (version 4's photos, and version 5's screens from the emulator) |
+| `media/` | Screens of the unit (version 4's photos, and screens from the emulator of an earlier file numbered 5; version 6 draws the page the same) |
 | `LICENSE` | MIT |
 
 ## Build
